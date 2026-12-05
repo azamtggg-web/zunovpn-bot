@@ -1,0 +1,13 @@
+.env
+vpnbot.db
+vpnbot.db-*
+admins.json
+zunovpn_server_key
+zunovpn_server_key.pub
+__pycache__/
+**/__pycache__/
+smoke_test.py
+preview.html
+deploy/
+uploads/
+.git/

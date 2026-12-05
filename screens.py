@@ -1,0 +1,161 @@
+# -*- coding: utf-8 -*-
+"""Экраны клиента (главный, оплата, моя подписка, устройства, приглашение) — по образцу референса."""
+from datetime import datetime, timezone
+from html import escape
+from urllib.parse import urlparse
+from zoneinfo import ZoneInfo
+
+import db
+import keyboards as kb
+from config import BRAND, CABINET_URL, DEVICES_DEFAULT, DEVICES_MAX, DEVICE_ADDON_PRICE, DEVICE_ADDON_ID, \
+    DISPLAY_TZ, PLAN_BY_ID, REFERRAL_BONUS_DAYS
+from texts import days_word, devices_word, t
+
+_TZ = ZoneInfo(DISPLAY_TZ)
+
+
+def fmt_date(iso_s: str) -> str:
+    return db.parse(iso_s).astimezone(_TZ).strftime("%d.%m.%Y")
+
+
+def days_left(iso_s: str) -> int:
+    delta = db.parse(iso_s) - datetime.now(timezone.utc)
+    return max(0, delta.days + (1 if delta.seconds > 0 else 0))
+
+
+def user_tag(user_row) -> str:
+    if not user_row:
+        return "—"
+    if user_row["username"]:
+        return f"@{user_row['username']}"
+    return escape(user_row["first_name"] or str(user_row["id"]))
+
+
+def plan_title(plan_id: str, lang: str) -> str:
+    p = PLAN_BY_ID.get(plan_id)
+    if p:
+        return p.title
+    if plan_id == DEVICE_ADDON_ID:
+        return "+1 устройство" if lang == "ru" else "+1 device"
+    return plan_id
+
+
+def quote(lines: list[str]) -> str:
+    return "\n".join(f"> {ln}" for ln in lines if ln)
+
+
+def main_screen(uid: int, lang: str) -> str:
+    """Главный экран: карточка статуса (как в референсе). Ключ отправляется отдельным сообщением — см. key_message()."""
+    sub = db.get_active_sub(uid)
+    cabinet = ""
+    if CABINET_URL:
+        host = urlparse(CABINET_URL).netloc or CABINET_URL
+        cabinet = t(lang, "cabinet_line", url=CABINET_URL, host=host)
+    if sub:
+        left = days_left(sub["expires_at"])
+        lines = [
+            t(lang, "status_active"),
+            t(lang, "id_line", uid=uid),
+            t(lang, "plan_line", plan=plan_title(sub["plan_id"], lang), devices=sub["devices"],
+              dw=devices_word(lang, sub["devices"])),
+            t(lang, "expiry_line", expires=fmt_date(sub["expires_at"]), days=left, dd=days_word(lang, left)),
+            t(lang, "note_active"),
+            cabinet,
+            t(lang, "star"),
+        ]
+        return t(lang, "header") + "\n\n" + quote(lines)
+
+    lines = [
+        t(lang, "status_none"),
+        t(lang, "id_line", uid=uid),
+        t(lang, "note_none"),
+        t(lang, "support_line"),
+        cabinet,
+        t(lang, "star"),
+    ]
+    return t(lang, "header") + "\n\n" + quote(lines) + "\n\n" + t(lang, "no_sub_hint")
+
+
+def key_message(uid: int) -> str | None:
+    """Ключ отдельным сообщением-кодом: у такого сообщения Telegram показывает кнопку «копировать»."""
+    sub = db.get_active_sub(uid)
+    if not sub or not sub["key_text"]:
+        return None
+    return f"<code>{escape(sub['key_text'])}</code>"
+
+
+def plans_screen(lang: str) -> str:
+    return "\n".join([
+        t(lang, "plans_title"), "",
+        "> " + t(lang, "plans_quote"),
+        t(lang, "plans_feat1"),
+        t(lang, "plans_feat2"),
+        t(lang, "plans_feat3"),
+        "",
+        t(lang, "plans_choose"),
+    ])
+
+
+def plan_screen(lang: str, plan_id: str) -> str:
+    if plan_id == DEVICE_ADDON_ID:
+        return (f"📱 <b>{'+1 устройство' if lang == 'ru' else '+1 device'}</b>\n\n"
+                f"💰 Стоимость: <b>{kb.money(DEVICE_ADDON_PRICE)}</b>\n\n" +
+                ("Ключ останется прежним — просто увеличится число устройств." if lang == "ru"
+                 else "Your key stays the same — only the device count increases.") + "\n\n" +
+                ("Нажмите «Оплатить» — откроется страница оплаты." if lang == "ru"
+                 else "Tap “Pay” to open the payment page."))
+    p = PLAN_BY_ID[plan_id]
+    save = t(lang, "plan_save", note=p.note) if p.note else ""
+    return t(lang, "plan_view", badge=f"{p.badge} " if p.badge else "", title=p.title, days=p.days,
+             dd=days_word(lang, p.days), devices=DEVICES_DEFAULT, save=save, price=kb.money(p.price))
+
+
+def pay_url_screen(lang: str, order) -> str:
+    return t(lang, "pay_url_screen", oid=order["id"], title=plan_title(order["plan_id"], lang),
+             price=kb.money(order["amount"]))
+
+
+def manual_pay_screen(lang: str, order) -> str:
+    from config import PAYMENT_TITLE, PAYMENT_DETAILS
+    return t(lang, "manual_pay_screen", oid=order["id"], title=plan_title(order["plan_id"], lang),
+             price=kb.money(order["amount"]), ptitle=escape(PAYMENT_TITLE), pdetails=escape(PAYMENT_DETAILS))
+
+
+def my_screen(uid: int, lang: str) -> str:
+    sub = db.get_active_sub(uid)
+    if not sub:
+        last = db.get_latest_sub(uid)
+        if last:
+            return t(lang, "my_expired", expires=fmt_date(last["expires_at"]))
+        return t(lang, "my_none")
+    left = days_left(sub["expires_at"])
+    return t(lang, "my", plan=plan_title(sub["plan_id"], lang), expires=fmt_date(sub["expires_at"]),
+             days=left, dd=days_word(lang, left), devices=sub["devices"])
+
+
+def devices_screen(uid: int, lang: str) -> str | None:
+    """None — если активной подписки нет (вызывающий показывает no_sub_for_devices)."""
+    sub = db.get_active_sub(uid)
+    if not sub:
+        return None
+    return t(lang, "devices", plan=plan_title(sub["plan_id"], lang), devices=sub["devices"],
+             dw=devices_word(lang, sub["devices"]), price=kb.money(DEVICE_ADDON_PRICE))
+
+
+def invite_screen(uid: int, bot_username: str, lang: str) -> str:
+    url = f"https://t.me/{bot_username}?start=ref_{uid}"
+    bonus = t(lang, "invite_bonus") if REFERRAL_BONUS_DAYS > 0 else ""
+    return t(lang, "invite", url=url, n=db.count_referrals(uid), n_paid=db.count_paid_referrals(uid), bonus=bonus)
+
+
+def invite_url(uid: int, bot_username: str) -> str:
+    return f"https://t.me/{bot_username}?start=ref_{uid}"
+
+
+def lang_screen(lang: str) -> str:
+    return t(lang, "lang_screen")
+
+
+def cabinet_screen(lang: str) -> str:
+    host = urlparse(CABINET_URL).netloc or CABINET_URL
+    return t(lang, "cabinet", url=CABINET_URL, host=host)

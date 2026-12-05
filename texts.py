@@ -1,0 +1,247 @@
+# -*- coding: utf-8 -*-
+"""Все клиентские тексты (RU / EN). Формулировки главного экрана и экрана оплаты — по образцу референса."""
+from config import BRAND, DEVICES_DEFAULT, DEVICES_MAX, DEVICE_ADDON_ID, DEVICE_ADDON_PRICE, REFERRAL_BONUS_DAYS, \
+    SUPPORT_CONTACT, SUPPORT_HOURS
+
+
+# ── формы множественного числа ──
+def plural_ru(n: int, one: str, few: str, many: str) -> str:
+    n10, n100 = n % 10, n % 100
+    if n10 == 1 and n100 != 11:
+        return one
+    if 2 <= n10 <= 4 and not (12 <= n100 <= 14):
+        return few
+    return many
+
+
+def days_word(lang: str, n: int) -> str:
+    return plural_ru(n, "день", "дня", "дней") if lang == "ru" else ("day" if n == 1 else "days")
+
+
+def devices_word(lang: str, n: int) -> str:
+    return plural_ru(n, "устройство", "устройства", "устройств") if lang == "ru" else ("device" if n == 1 else "devices")
+
+
+T = {
+    # ── главный экран ──
+    "header": {"ru": "🌐 <b>{BRAND}</b>", "en": "🌐 <b>{BRAND}</b>"},
+    "status_active": {"ru": "🛡 Статус: ✅ <b>Подписка активна!</b>", "en": "🛡 Status: ✅ <b>Subscription active!</b>"},
+    "status_none": {"ru": "🛡 Статус: ⛔ <b>Нет активной подписки</b>", "en": "🛡 Status: ⛔ <b>No active subscription</b>"},
+    "id_line": {"ru": "🆔 ID: <code>{uid}</code> 🔒", "en": "🆔 ID: <code>{uid}</code> 🔒"},
+    "plan_line": {"ru": "📦 Тариф «{plan}» - {devices} {dw} / безлимит.",
+                  "en": "📦 Plan «{plan}» - {devices} {dw} / unlimited traffic."},
+    "expiry_line": {"ru": "📅 До <b>{expires}</b> - осталось {days} {dd}.",
+                    "en": "📅 Until <b>{expires}</b> - {days} {dd} left."},
+    "note_active": {"ru": "<i>*При продлении - срок прибавляется к текущему!</i>",
+                    "en": "<i>*Renewal adds to your remaining time!</i>"},
+    "note_none": {"ru": f"<i>*Безлимитный трафик, до {DEVICES_DEFAULT} устройств, стабильная скорость.</i>",
+                  "en": f"<i>*Unlimited traffic, up to {DEVICES_DEFAULT} devices, stable speed.</i>"},
+    "support_line": {"ru": "🛟 Поддержка {SUPPORT_HOURS}", "en": "🛟 Support {SUPPORT_HOURS}"},
+    "cabinet_line": {"ru": "🌐 Личный кабинет: <a href=\"{url}\">{host}</a> ↗",
+                     "en": "🌐 Dashboard: <a href=\"{url}\">{host}</a> ↗"},
+    "star": {"ru": "⭐ {BRAND}", "en": "⭐ {BRAND}"},
+    "key_header": {"ru": "ВАШ КЛЮЧ ↓", "en": "YOUR KEY ↓"},
+    "no_sub_hint": {"ru": "👉 Чтобы получить ключ, нажмите <b>«💳 Купить подписку»</b> в меню ниже — это займет минуту:",
+                    "en": "👉 To get your key, tap <b>“💳 Buy subscription”</b> in the menu below — it takes a minute:"},
+    # ── оплата ──
+    "plans_title": {"ru": "💳 <b>Оплата</b>", "en": "💳 <b>Payment</b>"},
+    "plans_quote": {"ru": "<b>Безлимитный трафик в каждом пакете. Ты выбираешь только срок и количество устройств.</b>",
+                    "en": "<b>Unlimited traffic in every plan. You only choose the period and the number of devices.</b>"},
+    "plans_feat1": {"ru": "📶 Самые быстрые и стабильные локации.", "en": "📶 The fastest and most stable locations."},
+    "plans_feat2": {"ru": "📱 Безлимит по трафику.", "en": "📱 Unlimited traffic."},
+    "plans_feat3": {"ru": "💻 Устройства можно докупать в любой момент.", "en": "💻 Devices can be added at any time."},
+    "plans_choose": {"ru": "Выбери срок подписки ⬇️", "en": "Choose your subscription period ⬇️"},
+    "plan_from": {"ru": "от {price}", "en": "from {price}"},
+    "plan_view": {
+        "ru": ("{badge}<b>Тариф «{title}»</b>\n\n⏳ Срок: <b>{days} {dd}</b>\n📱 Устройств: <b>{devices}</b> включено, можно докупить\n"
+               "♾ Трафик: без ограничений{save}\n💰 Стоимость: <b>от {price}</b>\n\n"
+               "Нажмите «Оплатить» — откроется страница оплаты (СБП или карта). После оплаты ключ придет сюда автоматически."),
+        "en": ("{badge}<b>Plan «{title}»</b>\n\n⏳ Period: <b>{days} {dd}</b>\n📱 Devices: <b>{devices}</b> included, more can be added\n"
+               "♾ Traffic: unlimited{save}\n💰 Price: <b>from {price}</b>\n\n"
+               "Tap “Pay” to open the payment page (card or bank transfer). Your key will arrive here automatically."),
+    },
+    "plan_save": {"ru": "\n💰 Экономия {note}", "en": "\n💰 Save {note}"},
+    "pay_url_screen": {
+        "ru": ("🧾 <b>Заказ #{oid}</b>\n📦 {title} · <b>{price}</b>\n\nНажмите кнопку ниже, чтобы открыть страницу оплаты.\n"
+               "💳 Оплата картой или через СБП — безопасно, без передачи данных карты боту.\n\n"
+               "<i>После оплаты нажмите «Проверить оплату», если ключ не пришел в течение минуты.</i>"),
+        "en": ("🧾 <b>Order #{oid}</b>\n📦 {title} · <b>{price}</b>\n\nTap the button below to open the payment page.\n"
+               "💳 Pay by card or bank transfer — securely, the bot never sees your card data.\n\n"
+               "<i>If the key hasn’t arrived within a minute, tap “Check payment”.</i>"),
+    },
+    "manual_pay_screen": {
+        "ru": ("🧾 <b>Заказ #{oid}</b>\n📦 {title} · <b>{price}</b>\n\n<b>{ptitle}</b>:\n<code>{pdetails}</code>\n\n"
+               "⚠️ В комментарии к переводу укажите номер заказа: <b>#{oid}</b>\n\n"
+               "После оплаты нажмите «Я оплатил» — мы проверим платеж и пришлем ключ (обычно в течение 10–15 минут)."),
+        "en": ("🧾 <b>Order #{oid}</b>\n📦 {title} · <b>{price}</b>\n\n<b>{ptitle}</b>:\n<code>{pdetails}</code>\n\n"
+               "⚠️ Put the order number in the payment comment: <b>#{oid}</b>\n\n"
+               "After paying, tap “I’ve paid” — we’ll verify the payment and send your key (usually within 10–15 minutes)."),
+    },
+    "paid_thanks": {
+        "ru": "✅ <b>Заявка #{oid} принята!</b>\n\nМы проверяем оплату и пришлем ключ сюда — обычно в течение 10–15 минут.",
+        "en": "✅ <b>Request #{oid} received!</b>\n\nWe’re verifying the payment and will send your key here — usually within 10–15 minutes.",
+    },
+    "paid_wait_key": {
+        "ru": "✅ <b>Оплата получена!</b>\n\nЗаказ <b>#{oid}</b> подтвержден. Ключ готовится и придет сюда в течение нескольких минут — обычно быстрее.",
+        "en": "✅ <b>Payment received!</b>\n\nOrder <b>#{oid}</b> confirmed. Your key is being prepared and will arrive here within a few minutes — usually faster.",
+    },
+    "check_pending": {
+        "ru": "⏳ Платеж пока не найден (статус: <code>{status}</code>). Если вы оплатили — подождите 1–2 минуты и нажмите «Проверить оплату» еще раз.",
+        "en": "⏳ Payment not found yet (status: <code>{status}</code>). If you’ve paid, wait 1–2 minutes and tap “Check payment” again.",
+    },
+    "order_rejected": {
+        "ru": "❌ <b>По заказу #{oid}</b>\n\nПлатеж не найден. Если деньги списаны — напишите в поддержку {SUPPORT_CONTACT}, разберемся.",
+        "en": "❌ <b>Order #{oid}</b>\n\nPayment not found. If the money was charged — contact support {SUPPORT_CONTACT}, we’ll sort it out.",
+    },
+    "pay_error": {
+        "ru": "⚠️ Не удалось создать платеж. Попробуйте еще раз через минуту или напишите в поддержку.",
+        "en": "⚠️ Couldn’t create the payment. Try again in a minute or contact support.",
+    },
+    # ── выдача ──
+    "key_delivered": {
+        "ru": ("🎉 <b>Оплата подтверждена - доступ открыт!</b>\n\n📦 Тариф: <b>{plan}</b>\n📅 Действует до: <b>{expires}</b>\n"
+               "📱 Устройств: <b>{devices}</b>\n\n⭐ {BRAND}\n\n<b>ВАШ КЛЮЧ ↓</b>"),
+        "en": ("🎉 <b>Payment confirmed — access granted!</b>\n\n📦 Plan: <b>{plan}</b>\n📅 Valid until: <b>{expires}</b>\n"
+               "📱 Devices: <b>{devices}</b>\n\n⭐ {BRAND}\n\n<b>YOUR KEY ↓</b>"),
+    },
+    "key_delivered_file": {
+        "ru": ("🎉 <b>Оплата подтверждена - доступ открыт!</b>\n\n📦 Тариф: <b>{plan}</b>\n📅 Действует до: <b>{expires}</b>\n"
+               "📱 Устройств: <b>{devices}</b>\n\n📎 Файл конфигурации - во вложении. Откройте его в приложении (Hiddify / WireGuard).\n\n"
+               "🔌 Как подключить - кнопка «Подключиться» в меню.\n⭐ {BRAND}"),
+        "en": ("🎉 <b>Payment confirmed — access granted!</b>\n\n📦 Plan: <b>{plan}</b>\n📅 Valid until: <b>{expires}</b>\n"
+               "📱 Devices: <b>{devices}</b>\n\n📎 Config file is attached. Open it in the app (Hiddify / WireGuard).\n\n"
+               "🔌 How to connect — tap “How to connect” in the menu.\n⭐ {BRAND}"),
+    },
+    "device_added": {
+        "ru": "📱 <b>+1 устройство подключено!</b>\n\nТеперь ваш ключ работает на <b>{devices}</b> {dw} одновременно.\n⭐ {BRAND}",
+        "en": "📱 <b>+1 device added!</b>\n\nYour key now works on <b>{devices}</b> {dw} at the same time.\n⭐ {BRAND}",
+    },
+    "no_sub_for_devices": {
+        "ru": "⛔ У вас нет активной подписки — сначала оформите тариф, потом можно докупить устройства.",
+        "en": "⛔ You have no active subscription — buy a plan first, then add devices.",
+    },
+    "devices_max": {"ru": "ℹ️ На вашем тарифе уже максимум устройств (<b>{max}</b>).",
+                    "en": "ℹ️ Your plan already has the maximum number of devices (<b>{max}</b>)."},
+    "referral_bonus": {
+        "ru": f"🎁 <b>Вам начислено {REFERRAL_BONUS_DAYS} дн. за друга!</b>\nПо вашей ссылке купили подписку — срок вашего доступа продлен.\nНовый срок действия: <b>{{expires}}</b>",
+        "en": f"🎁 <b>+{REFERRAL_BONUS_DAYS} days for a friend!</b>\nSomeone bought a subscription via your link — your access has been extended.\nNew expiry date: <b>{{expires}}</b>",
+    },
+    # ── напоминания ──
+    "expires_soon": {
+        "ru": "⏳ <b>{BRAND}: доступ заканчивается {expires}</b>\nОсталось <b>{days} {dd}.</b> Чтобы не остаться без интернета — продлите подписку заранее: меню → «💳 Купить подписку».",
+        "en": "⏳ <b>{BRAND}: your access ends on {expires}</b>\n<b>{days} {dd}</b> left. Renew in advance so you don’t lose access: menu → “💳 Buy subscription”.",
+    },
+    "expired": {
+        "ru": "⛔ <b>Доступ приостановлен</b>\nСрок подписки истек. Вернуть доступ можно за минуту: меню → «💳 Купить подписку». Ключ и настройки останутся прежними.",
+        "en": "⛔ <b>Access paused</b>\nYour subscription has expired. Restore access in a minute: menu → “💳 Buy subscription”. Your key and settings stay the same.",
+    },
+    # ── разделы меню ──
+    "help": {
+        "ru": ("🔌 <b>Как подключиться</b>\n\n<b>1.</b> Установите приложение:\n  • <b>Android</b> - Hiddify или v2rayNG\n"
+               "  • <b>iPhone</b> - Hiddify или Streisand\n  • <b>Windows / macOS</b> - Hiddify, v2rayN или V2Box\n\n"
+               "<b>2.</b> Скопируйте ваш ключ (кнопка 📋 рядом с сообщением с ключом) и вставьте в приложение: «+» → <i>Добавить из буфера обмена</i>.\n\n"
+               "<b>3.</b> Нажмите <b>Подключить</b>. Готово - интернет без ограничений.\n\n"
+               "⚠️ Ключ персональный: не передавайте его другим, иначе он будет сброшен.\n"
+               f"Если что-то не получается - напишите в поддержку {SUPPORT_CONTACT}, поможем с настройкой."),
+        "en": ("🔌 <b>How to connect</b>\n\n<b>1.</b> Install the app:\n  • <b>Android</b> — Hiddify or v2rayNG\n"
+               "  • <b>iPhone</b> — Hiddify or Streisand\n  • <b>Windows / macOS</b> — Hiddify, v2rayN or V2Box\n\n"
+               "<b>2.</b> Copy your key (the 📋 button next to the key message) and add it in the app: “+” → <i>Add from clipboard</i>.\n\n"
+               "<b>3.</b> Tap <b>Connect</b>. Done — unrestricted internet.\n\n"
+               "⚠️ Your key is personal: don’t share it, or it will be reset.\n"
+               f"If something doesn’t work, message support {SUPPORT_CONTACT} — we’ll help you set it up."),
+    },
+    "support": {
+        "ru": f"🎧 <b>Поддержка</b>\n\nПишите напрямую: {SUPPORT_CONTACT}\n🕒 Часы работы: {SUPPORT_HOURS}\n\n"
+              "В сообщении укажите ваш <code>ID</code> (есть в главном меню) и что именно не работает - так решим вопрос быстрее.",
+        "en": f"🎧 <b>Support</b>\n\nMessage us directly: {SUPPORT_CONTACT}\n🕒 Hours: {SUPPORT_HOURS}\n\n"
+              "Include your <code>ID</code> (see the main screen) and describe what isn’t working — this helps us fix it faster.",
+    },
+    "about": {
+        "ru": (f"🌴 <b>О сервисе {BRAND}</b>\n\n> ⚡ <b>Высокая скорость</b> и стабильное соединение без ограничений по трафику.\n"
+               f"> 🔒 <b>Современные протоколы</b> - соединение неотличимо от обычного HTTPS.\n"
+               f"> 📲 Работает на <b>iOS, Android, Windows, macOS</b> и роутерах.\n"
+               f"> 🔄 Один ключ - до <b>{DEVICES_DEFAULT} устройств</b> одновременно, можно докупить.\n"
+               f"> 🛟 Поддержка отвечает лично, без ботов-автоответов.\n\n⭐ <b>{BRAND}</b> - включил и пользуешься."),
+        "en": (f"🌴 <b>About {BRAND}</b>\n\n> ⚡ <b>High speed</b> and a stable connection with unlimited traffic.\n"
+               f"> 🔒 <b>Modern protocols</b> — traffic is indistinguishable from regular HTTPS.\n"
+               f"> 📲 Works on <b>iOS, Android, Windows, macOS</b> and routers.\n"
+               f"> 🔄 One key — up to <b>{DEVICES_DEFAULT} devices</b> at once, more can be added.\n"
+               f"> 🛟 Real human support, no auto-replies.\n\n⭐ <b>{BRAND}</b> — connect and forget."),
+    },
+    "devices": {
+        "ru": ("📱 <b>Устройства</b>\n\n> 📦 Тариф «{plan}» - включено устройств: <b>{devices}</b>.\n"
+               f"> 💻 Можно докупить до <b>{DEVICES_MAX}</b> устройств.\n"
+               "> 🔑 Один ключ на все устройства - установите приложение и вставьте ключ.\n\n"
+               f"➕ Докупить 1 устройство - <b>{{price}}</b>"),
+        "en": ("📱 <b>Devices</b>\n\n> 📦 Plan «{plan}» - <b>{devices}</b> {dw} included.\n"
+               f"> 💻 Up to <b>{DEVICES_MAX}</b> devices can be added.\n"
+               "> 🔑 One key for all devices — install the app and paste the key.\n\n"
+               f"➕ Add 1 device - <b>{{price}}</b>"),
+    },
+    "cabinet": {"ru": "👤 <b>Личный кабинет</b>\n\n🌐 <a href=\"{url}\">{host}</a>\n\nТам можно управлять подпиской и устройствами.",
+                "en": "👤 <b>Dashboard</b>\n\n🌐 <a href=\"{url}\">{host}</a>\n\nManage your subscription and devices there."},
+    "lang_screen": {"ru": "🌐 <b>Язык / Language</b>\n\nВыберите язык интерфейса:\n<i>Choose your interface language:</i>",
+                    "en": "🌐 <b>Language / Язык</b>\n\n<i>Выберите язык интерфейса:</i>\nChoose your interface language:"},
+    "invite": {
+        "ru": ("👥 <b>Пригласить друга</b>\n\n> 🔗 Ваша ссылка:\n<code>{url}</code>\n\n"
+               "> 👥 Приглашено: <b>{n}</b> · купили подписку: <b>{n_paid}</b>{bonus}\n\n"
+               "Отправьте ссылку другу - он получит быстрый и удобный VPN, а вы бонус."),
+        "en": ("👥 <b>Invite a friend</b>\n\n> 🔗 Your link:\n<code>{url}</code>\n\n"
+               "> 👥 Invited: <b>{n}</b> · bought a subscription: <b>{n_paid}</b>{bonus}\n\n"
+               "Send the link to a friend — they get a fast and convenient VPN, you get a bonus."),
+    },
+    "invite_bonus": {
+        "ru": f"\n🎁 За каждого друга, купившего подписку, вам <b>+{REFERRAL_BONUS_DAYS} "
+              f"{plural_ru(REFERRAL_BONUS_DAYS, 'день', 'дня', 'дней')}</b> доступа.",
+        "en": f"\n🎁 For every friend who buys a subscription you get <b>+{REFERRAL_BONUS_DAYS} "
+              f"{days_word('en', REFERRAL_BONUS_DAYS)}</b> of access.",
+    },
+    "invite_referrer_notify": {
+        "ru": "👥 По вашей ссылке зарегистрировался новый пользователь. Бонус начислим, когда он оформит подписку.",
+        "en": "👥 A new user signed up via your link. The bonus will be added when they buy a subscription.",
+    },
+    "my": {
+        "ru": ("📱 <b>Моя подписка</b>\n\n> 📦 Тариф: <b>{plan}</b>\n> 📅 Действует до: <b>{expires}</b> (осталось {days} {dd})\n"
+               "> 📱 Устройств: <b>{devices}</b>\n> ♾ Трафик: безлимит"),
+        "en": ("📱 <b>My subscription</b>\n\n> 📦 Plan: <b>{plan}</b>\n> 📱 Valid until: <b>{expires}</b> ({days} {dd} left)\n"
+               "> 📱 Devices: <b>{devices}</b>\n> ♾ Traffic: unlimited"),
+    },
+    "my_expired": {"ru": "📱 <b>Моя подписка</b>\n\n> ⛔ Подписка истекла {expires}.\n> 🔑 Ключ и настройки сохранятся - просто продлите доступ.",
+                   "en": "📱 <b>My subscription</b>\n\n> ⛔ Subscription expired on {expires}.\n> 🔑 Your key and settings are kept — just renew."},
+    "my_none": {"ru": "📱 <b>Моя подписка</b>\n\n> ⛔ Активной подписки нет.\n> Выберите тариф - и ключ появится здесь.",
+                "en": "📱 <b>My subscription</b>\n\n> ⛔ No active subscription.\n> Choose a plan — your key will appear here."},
+}
+
+
+def t(lang: str, key: str, **kw) -> str:
+    base = T[key]["ru" if lang not in T[key] else lang]
+    kw.setdefault("BRAND", BRAND)
+    kw.setdefault("SUPPORT_CONTACT", SUPPORT_CONTACT)
+    kw.setdefault("SUPPORT_HOURS", SUPPORT_HOURS)
+    return base.format(**kw)
+
+
+# ── админские тексты (только RU) ──
+DEVICE_ADDON_TITLE = f"+1 устройство ({DEVICE_ADDON_PRICE} ₽)"
+
+ADMIN_HELP = (
+    "🛠 <b>Админ-панель</b>\n\n"
+    "Команды:\n"
+    "/orders — заказы, ждущие обработки\n"
+    "/stats — статистика\n"
+    "/users — последние пользователи\n"
+    "/grant &lt;user_id&gt; &lt;plan&gt; — выдать доступ вручную (тест/подарок)\n"
+    "/broadcast — рассылка всем пользователям\n"
+    "/ban &lt;user_id&gt; · /unban &lt;user_id&gt;\n"
+    "/cancel — отменить текущее действие\n\n"
+    "Тарифы: " + ", ".join(f"<code>{k}</code>" for k in ("m1", "m3", "m6", "y1", "y2")) +
+    f", <code>{DEVICE_ADDON_ID}</code> — +1 устройство"
+)
+
+ASK_KEY = (
+    "🔑 <b>Выдайте ключ</b>\n\n"
+    "Отправьте сюда ключ для <b>{who}</b> (тариф «{plan}»):\n"
+    "• <b>текстом</b> — ссылка вида <code>https://…/sub/xxxx</code> или <code>vless://…</code>, <code>wg://…</code>\n"
+    "• или <b>файлом</b> — <code>.conf</code> / <code>.txt</code>\n\n"
+    "Клиент получит его автоматически. /cancel — отмена."
+)

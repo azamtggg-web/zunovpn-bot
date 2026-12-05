@@ -1,0 +1,110 @@
+# -*- coding: utf-8 -*-
+"""Настройки бота. Секреты (токен, ID админов, ключи RollyPay) — в файле .env (см. .env.example)."""
+import json
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
+
+def _env(name: str, default: str = "") -> str:
+    return os.getenv(name, default).strip()
+
+
+def _ids(name: str) -> set[int]:
+    return {int(x) for x in _env(name).replace(";", ",").split(",") if x.strip().isdigit()}
+
+
+# ── Telegram ──
+BOT_TOKEN = _env("BOT_TOKEN")
+ADMIN_IDS = _ids("ADMIN_IDS")                 # вы и ваш друг: "123456789,987654321"
+# Первый, кто нажмёт /start при пустом ADMIN_IDS, становится админом (удобно при первом запуске)
+BOOTSTRAP_ADMIN = _env("BOOTSTRAP_ADMIN") == "1"
+_ADMINS_FILE = Path(__file__).with_name("admins.json")
+
+
+def load_admins() -> None:
+    """Админы, добавленные командой /addadmin или при первом запуске, переживают перезапуск."""
+    if _ADMINS_FILE.exists():
+        try:
+            ADMIN_IDS.update(int(x) for x in json.loads(_ADMINS_FILE.read_text()).get("ids", []))
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def add_admin(uid: int) -> None:
+    ADMIN_IDS.add(int(uid))
+    try:
+        _ADMINS_FILE.write_text(json.dumps({"ids": sorted(ADMIN_IDS)}))
+    except OSError:
+        pass
+    try:  # в облаке (Hugging Face) файла admins.json после перезапуска не будет — храним в БД
+        import db
+        db.add_admin(int(uid))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+load_admins()
+BOT_USERNAME = _env("BOT_USERNAME").lstrip("@")   # для реферальных ссылок; если пусто — подтянется автоматически
+
+# ── Бренд ──
+BRAND = _env("BRAND", "ZunoVPN")
+CABINET_URL = _env("CABINET_URL")             # личный кабинет (необязательно; если пусто — кнопки не будет)
+SUPPORT_CONTACT = _env("SUPPORT_CONTACT", "@your_username")
+SUPPORT_HOURS = _env("SUPPORT_HOURS", "10:00–23:00 (МСК)")
+DEVICES_DEFAULT = int(_env("DEVICES_DEFAULT", "3"))
+DEVICES_MAX = int(_env("DEVICES_MAX", "5"))
+DEVICE_ADDON_PRICE = int(_env("DEVICE_ADDON_PRICE", "99"))   # докупить 1 устройство
+DEVICE_ADDON_ID = "dev1"                                      # служебный «тариф» для докупки устройства
+CURRENCY = "₽"
+LANG_DEFAULT = _env("LANG_DEFAULT", "ru")
+LANGS = {"ru": "🇷🇺 Русский", "en": "🇬🇧 English"}
+
+# ── RollyPay ──
+ROLLY_API_URL = _env("ROLLY_API_URL", "https://rollypay.io")
+ROLLY_API_KEY = _env("ROLLY_API_KEY")
+ROLLY_SIGNING_SECRET = _env("ROLLY_SIGNING_SECRET")
+ROLLY_TEST = _env("ROLLY_TEST") in ("1", "true", "yes")
+ROLLY_ENABLED = bool(ROLLY_API_KEY and ROLLY_SIGNING_SECRET)
+
+# Веб-сервер для приёма вебхуков RollyPay (нужен публичный HTTPS — см. README)
+WEBHOOK_HOST = _env("WEBHOOK_HOST", "0.0.0.0")
+# порт веб-сервера: Render передаёт $PORT, HF Spaces ждёт 7860, локально 8080
+WEBHOOK_PORT = int(_env("WEBHOOK_PORT") or os.getenv("PORT") or ("7860" if os.getenv("SPACE_ID") else "8080"))
+WEBHOOK_PATH = _env("WEBHOOK_PATH", "/rollypay/webhook")
+
+# ── Ручная оплата (запасной режим, если RollyPay не настроен) ──
+PAYMENT_TITLE = _env("PAYMENT_TITLE", "Оплата переводом")
+PAYMENT_DETAILS = _env("PAYMENT_DETAILS", "карта 0000 0000 0000 0000, получатель Иван И.И.")
+
+# ── Прочее ──
+REMIND_DAYS_BEFORE = int(_env("REMIND_DAYS_BEFORE", "3"))
+DISPLAY_TZ = _env("DISPLAY_TZ", "Europe/Moscow")
+REFERRAL_BONUS_DAYS = int(_env("REFERRAL_BONUS_DAYS", "7"))   # 0 — выключить бонусы
+
+
+@dataclass(frozen=True)
+class Plan:
+    id: str
+    title: str
+    days: int
+    price: int
+    note: str = ""
+    badge: str = ""
+
+
+# ── Тарифы: меняйте цены/сроки прямо здесь ──
+PLANS: list[Plan] = [
+    Plan("m1", "1 месяц", 30, 299),
+    Plan("m3", "3 месяца", 90, 699, "−22%"),
+    Plan("m6", "6 месяцев", 180, 1299, "−28%"),
+    Plan("y1", "1 год", 365, 2299, "−36%", "💎"),
+    Plan("y2", "2 года", 730, 3499, "−42%", "👑"),
+]
+PLAN_BY_ID = {p.id: p for p in PLANS}

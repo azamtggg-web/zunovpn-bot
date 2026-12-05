@@ -1,0 +1,24 @@
+# -*- coding: utf-8 -*-
+"""Меню команд бота (кнопка «/» слева от поля ввода)."""
+from aiogram.types import BotCommand
+
+USER_CMDS = [
+    BotCommand(command="start", description="Главное меню"),
+    BotCommand(command="my", description="Моя подписка и ключ"),
+    BotCommand(command="help", description="Как подключиться"),
+    BotCommand(command="devices", description="Устройства"),
+    BotCommand(command="invite", description="Пригласить друга"),
+    BotCommand(command="support", description="Поддержка"),
+    BotCommand(command="about", description="О сервисе"),
+    BotCommand(command="lang", description="Language / Язык"),
+]
+ADMIN_CMDS = USER_CMDS + [
+    BotCommand(command="admin", description="Панель администратора"),
+    BotCommand(command="orders", description="Заказы в работе"),
+    BotCommand(command="stats", description="Статистика"),
+    BotCommand(command="users", description="Последние пользователи"),
+    BotCommand(command="grant", description="Выдать доступ вручную"),
+    BotCommand(command="addadmin", description="Добавить админа"),
+    BotCommand(command="broadcast", description="Рассылка"),
+    BotCommand(command="cancel", description="Отменить действие"),
+]

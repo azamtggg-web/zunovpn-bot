@@ -1,0 +1,9 @@
+__pycache__/
+**/__pycache__/
+*.pyc
+vpnbot.db
+vpnbot.db-*
+admins.json
+zunovpn_server_key
+zunovpn_server_key.pub
+uploads/

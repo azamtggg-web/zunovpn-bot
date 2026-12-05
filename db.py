@@ -1,0 +1,274 @@
+# -*- coding: utf-8 -*-
+"""SQLite-хранилище: пользователи, заказы, подписки."""
+import sqlite3
+import threading
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+DB_PATH = Path(__file__).with_name("vpnbot.db")
+
+_conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+_conn.row_factory = sqlite3.Row
+_conn.execute("PRAGMA journal_mode=WAL")
+_lock = threading.Lock()
+_dirty = False   # есть несинхронизированные изменения (для hf_store)
+
+DDL = """
+CREATE TABLE IF NOT EXISTS users (
+    id         INTEGER PRIMARY KEY,
+    username   TEXT,
+    first_name TEXT,
+    ref_by     INTEGER,
+    lang       TEXT NOT NULL DEFAULT 'ru',
+    created_at TEXT NOT NULL,
+    banned     INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS orders (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id     INTEGER NOT NULL,
+    plan_id     TEXT NOT NULL,
+    amount      INTEGER NOT NULL,
+    status      TEXT NOT NULL,   -- new | awaiting | paid | issued | rejected | canceled | expired
+    via         TEXT NOT NULL DEFAULT 'manual',   -- rollypay | manual | gift
+    payment_id  TEXT,
+    created_at  TEXT NOT NULL,
+    paid_at     TEXT,
+    decided_by  INTEGER
+);
+CREATE TABLE IF NOT EXISTS admins (
+    id INTEGER PRIMARY KEY
+);
+CREATE TABLE IF NOT EXISTS subs (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id      INTEGER NOT NULL,
+    plan_id      TEXT NOT NULL,
+    devices      INTEGER NOT NULL DEFAULT 3,
+    order_id     INTEGER,
+    key_text     TEXT,
+    key_file_id  TEXT,
+    activated_at TEXT NOT NULL,
+    expires_at   TEXT NOT NULL,
+    active       INTEGER NOT NULL DEFAULT 1,
+    reminded_at  TEXT
+);
+"""
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def iso(dt: datetime) -> str:
+    return dt.isoformat(timespec="seconds")
+
+
+def parse(s: str) -> datetime:
+    return datetime.fromisoformat(s)
+
+
+def init() -> None:
+    with _lock:
+        _conn.executescript(DDL)
+        # миграции для уже существующей базы
+        for stmt in ("ALTER TABLE users ADD COLUMN lang TEXT NOT NULL DEFAULT 'ru'",):
+            try:
+                _conn.execute(stmt)
+            except sqlite3.OperationalError:
+                pass  # колонка уже есть
+        _conn.commit()
+
+
+def _q(sql: str, *args):
+    global _dirty
+    with _lock:
+        cur = _conn.execute(sql, args)
+        _conn.commit()
+        _dirty = True
+        return cur
+
+
+def take_dirty() -> bool:
+    global _dirty
+    with _lock:
+        d, _dirty = _dirty, False
+        return d
+
+
+# ── админы (переживают перезапуск в любом окружении) ──
+def add_admin(uid: int) -> None:
+    _q("INSERT OR IGNORE INTO admins(id) VALUES(?)", uid)
+
+
+def all_admins() -> list[int]:
+    return [r["id"] for r in _all("SELECT id FROM admins")]
+
+
+def _one(sql: str, *args):
+    return _q(sql, *args).fetchone()
+
+
+def _all(sql: str, *args):
+    return _q(sql, *args).fetchall()
+
+
+# ── пользователи ──
+def upsert_user(u, ref_by: int | None = None) -> bool:
+    """Возвращает True, если пользователь новый."""
+    existed = _one("SELECT 1 FROM users WHERE id=?", u.id) is not None
+    if existed:
+        _q("UPDATE users SET username=?, first_name=? WHERE id=?", u.username, u.first_name, u.id)
+    else:
+        _q("INSERT INTO users(id, username, first_name, ref_by, created_at) VALUES(?,?,?,?,?)",
+           u.id, u.username, u.first_name, ref_by, iso(utcnow()))
+    return not existed
+
+
+def get_user(uid: int):
+    return _one("SELECT * FROM users WHERE id=?", uid)
+
+
+def is_banned(uid: int) -> bool:
+    r = _one("SELECT banned FROM users WHERE id=?", uid)
+    return bool(r and r["banned"])
+
+
+def set_banned(uid: int, flag: bool) -> None:
+    _q("UPDATE users SET banned=? WHERE id=?", int(flag), uid)
+
+
+def all_user_ids() -> list[int]:
+    return [r["id"] for r in _all("SELECT id FROM users WHERE banned=0")]
+
+
+def count_users() -> int:
+    return _one("SELECT COUNT(*) c FROM users WHERE banned=0")["c"]
+
+
+def recent_users(limit: int = 15):
+    return _all("SELECT * FROM users ORDER BY created_at DESC LIMIT ?", limit)
+
+
+def count_referrals(uid: int) -> int:
+    return _one("SELECT COUNT(*) c FROM users WHERE ref_by=?", uid)["c"]
+
+
+def count_paid_referrals(uid: int) -> int:
+    return _one("SELECT COUNT(DISTINCT o.user_id) c FROM orders o JOIN users u ON u.id=o.user_id "
+                "WHERE u.ref_by=? AND o.status IN ('paid','issued')", uid)["c"]
+
+
+def get_lang(uid: int, default: str = "ru") -> str:
+    r = _one("SELECT lang FROM users WHERE id=?", uid)
+    return (r and r["lang"]) or default
+
+
+def set_lang(uid: int, lang: str) -> None:
+    _q("UPDATE users SET lang=? WHERE id=?", lang, uid)
+
+
+# ── заказы ──
+def create_order(uid: int, plan_id: str, amount: int, via: str = "manual") -> int:
+    cur = _q("INSERT INTO orders(user_id, plan_id, amount, status, via, created_at) VALUES(?,?,?,?,?,?)",
+             uid, plan_id, amount, "new", via, iso(utcnow()))
+    return cur.lastrowid
+
+
+def get_order(oid: int):
+    return _one("SELECT * FROM orders WHERE id=?", oid)
+
+
+def find_open_order(uid: int, plan_id: str):
+    return _one("SELECT * FROM orders WHERE user_id=? AND plan_id=? AND status='new' ORDER BY id DESC LIMIT 1",
+                uid, plan_id)
+
+
+def set_order_status(oid: int, status: str, admin_id: int | None = None) -> None:
+    paid_at = iso(utcnow()) if status == "paid" else None
+    _q("UPDATE orders SET status=?, decided_by=?, paid_at=COALESCE(?, paid_at) WHERE id=?",
+       status, admin_id, paid_at, oid)
+
+
+def set_payment_id(oid: int, payment_id: str) -> None:
+    _q("UPDATE orders SET payment_id=? WHERE id=?", payment_id, oid)
+
+
+def open_orders(limit: int = 20):
+    return _all("SELECT * FROM orders WHERE status IN ('awaiting','paid') ORDER BY id DESC LIMIT ?", limit)
+
+
+def stats() -> dict:
+    out = {
+        "users": count_users(),
+        "orders": {},
+        "revenue": 0,
+        "active_subs": _one("SELECT COUNT(*) c FROM subs WHERE active=1 AND expires_at>?", iso(utcnow()))["c"],
+    }
+    for r in _all("SELECT status, COUNT(*) c, COALESCE(SUM(amount),0) s FROM orders GROUP BY status"):
+        out["orders"][r["status"]] = r["c"]
+        if r["status"] in ("paid", "issued"):
+            out["revenue"] += r["s"]
+    return out
+
+
+# ── подписки ──
+def get_active_sub(uid: int):
+    return _one("SELECT * FROM subs WHERE user_id=? AND active=1 AND expires_at>? ORDER BY expires_at DESC LIMIT 1",
+                uid, iso(utcnow()))
+
+
+def get_latest_sub(uid: int):
+    return _one("SELECT * FROM subs WHERE user_id=? ORDER BY expires_at DESC LIMIT 1", uid)
+
+
+def create_or_extend_sub(uid: int, plan_id: str, days: int, devices: int, order_id: int | None,
+                         key_text: str | None, key_file_id: str | None):
+    """Активная подписка есть — продлеваем её, иначе создаём новую."""
+    now = utcnow()
+    cur = get_active_sub(uid)
+    if cur:
+        new_exp = parse(cur["expires_at"]) + timedelta(days=days)
+        _q("UPDATE subs SET plan_id=?, devices=?, expires_at=?, order_id=COALESCE(?, order_id), "
+           "key_text=COALESCE(?, key_text), key_file_id=COALESCE(?, key_file_id), reminded_at=NULL WHERE id=?",
+           plan_id, devices, iso(new_exp), order_id, key_text, key_file_id, cur["id"])
+    else:
+        _q("INSERT INTO subs(user_id, plan_id, devices, order_id, key_text, key_file_id, activated_at, expires_at) "
+           "VALUES(?,?,?,?,?,?,?,?)",
+           uid, plan_id, devices, order_id, key_text, key_file_id, iso(now), iso(now + timedelta(days=days)))
+    return get_active_sub(uid)
+
+
+def add_days(uid: int, days: int) -> None:
+    cur = get_active_sub(uid)
+    if cur:
+        _q("UPDATE subs SET expires_at=?, reminded_at=NULL WHERE id=?",
+           iso(parse(cur["expires_at"]) + timedelta(days=days)), cur["id"])
+
+
+def add_devices(uid: int, delta: int = 1, maximum: int | None = None) -> int | None:
+    """Возвращает новое число устройств или None, если активной подписки нет."""
+    cur = get_active_sub(uid)
+    if not cur:
+        return None
+    devices = cur["devices"] + delta
+    if maximum is not None:
+        devices = min(devices, maximum)
+    _q("UPDATE subs SET devices=? WHERE id=?", devices, cur["id"])
+    return devices
+
+
+def subs_expiring_within(days: int):
+    now = utcnow()
+    return _all("SELECT * FROM subs WHERE active=1 AND expires_at>? AND expires_at<=? AND reminded_at IS NULL",
+                iso(now), iso(now + timedelta(days=days)))
+
+
+def mark_reminded(sid: int) -> None:
+    _q("UPDATE subs SET reminded_at=? WHERE id=?", iso(utcnow()), sid)
+
+
+def deactivate_expired():
+    now = iso(utcnow())
+    rows = _all("SELECT * FROM subs WHERE active=1 AND expires_at<=?", now)
+    for r in rows:
+        _q("UPDATE subs SET active=0 WHERE id=?", r["id"])
+    return rows

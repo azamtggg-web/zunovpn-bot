@@ -1,0 +1,14 @@
+# Render Blueprint — бесплатный веб-сервис (Free plan), карта не нужна.
+services:
+  - type: web
+    name: zunovpn-bot
+    runtime: python
+    plan: free
+    region: frankfurt
+    buildCommand: pip install -r requirements.txt
+    startCommand: python3 bot.py
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      - key: PYTHONUNBUFFERED
+        value: "1"

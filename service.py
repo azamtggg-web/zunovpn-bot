@@ -1,0 +1,139 @@
+# -*- coding: utf-8 -*-
+"""Бизнес-логика: подтверждение оплаты, выдача ключа / докупка устройств, уведомления админов, бонусы."""
+import asyncio
+import logging
+
+from aiogram import Bot
+from aiogram.exceptions import TelegramAPIError
+
+import db
+import keyboards as kb
+import screens
+import texts
+from config import ADMIN_IDS, DEVICES_DEFAULT, DEVICES_MAX, DEVICE_ADDON_ID, PLAN_BY_ID, REFERRAL_BONUS_DAYS
+
+log = logging.getLogger("service")
+
+
+async def safe_send(bot: Bot, chat_id: int, text: str, **kwargs) -> bool:
+    try:
+        await bot.send_message(chat_id, text, disable_web_page_preview=True, **kwargs)
+        return True
+    except TelegramAPIError as e:
+        log.warning("send to %s failed: %s", chat_id, e)
+        return False
+
+
+async def notify_admins(bot: Bot, text: str, reply_markup=None) -> None:
+    for aid in ADMIN_IDS:
+        try:
+            await bot.send_message(aid, text, reply_markup=reply_markup, disable_web_page_preview=True)
+        except TelegramAPIError as e:
+            log.warning("admin %s unreachable: %s", aid, e)
+
+
+def order_brief(order, via: str | None = None) -> str:
+    """Краткая карточка заказа для админа (RU)."""
+    u = db.get_user(order["user_id"])
+    ref = ""
+    if u and u["ref_by"]:
+        referrer = db.get_user(u["ref_by"])
+        ref = f"\n👥 Привёл: {screens.user_tag(referrer)} (id <code>{u['ref_by']}</code>)"
+    return (f"🛒 <b>Заказ #{order['id']}</b> — {kb.money(order['amount'])}\n"
+            f"👤 {screens.user_tag(u)} (id <code>{order['user_id']}</code>)\n"
+            f"📦 {screens.plan_title(order['plan_id'], 'ru')}"
+            f"{' · ' + via if via else ''}{ref}")
+
+
+async def on_manual_paid(bot: Bot, order_id: int) -> None:
+    """Клиент нажал «Я оплатил» (ручной режим) — показываем админам на подтверждение."""
+    db.set_order_status(order_id, "awaiting")
+    order = db.get_order(order_id)
+    if order:
+        await notify_admins(bot, "⏳ <b>Ждёт подтверждения оплаты</b>\n" + order_brief(order, "ручная оплата"),
+                            kb.admin_order(order))
+
+
+async def on_payment_paid(bot: Bot, order_id: int, payment_id: str | None = None) -> bool:
+    """Платёж подтверждён (вебхук RollyPay или ручная проверка). Возвращает False, если заказ уже обработан."""
+    order = db.get_order(order_id)
+    if not order or order["status"] in ("paid", "issued"):
+        return False
+    if payment_id:
+        db.set_payment_id(order_id, payment_id)
+    db.set_order_status(order_id, "paid")
+    order = db.get_order(order_id)
+    lang = db.get_lang(order["user_id"])
+    await safe_send(bot, order["user_id"], texts.t(lang, "paid_wait_key", oid=order_id))
+
+    # докупка устройства — ключ не нужен, начисляем сразу
+    if order["plan_id"] == DEVICE_ADDON_ID:
+        await grant_device(bot, order["user_id"], order_id, admin_id=0)
+        return True
+
+    await notify_admins(bot, "💰 <b>Оплата получена (RollyPay)</b>\n" + order_brief(order, "авто-оплата"),
+                        kb.admin_order(order))
+    return True
+
+
+async def grant_device(bot: Bot, uid: int, order_id: int, admin_id: int) -> None:
+    devices = db.add_devices(uid, 1, DEVICES_MAX)
+    if order_id:
+        db.set_order_status(order_id, "issued", admin_id)
+    lang = db.get_lang(uid)
+    if devices is None:
+        await safe_send(bot, uid, texts.t(lang, "no_sub_for_devices"))
+        return
+    from texts import devices_word
+    await safe_send(bot, uid, texts.t(lang, "device_added", devices=devices, dw=devices_word(lang, devices)),
+                    reply_markup=kb.main_reply(lang))
+
+
+async def deliver_key(bot: Bot, uid: int, lang: str, sub) -> None:
+    p = PLAN_BY_ID.get(sub["plan_id"])
+    fmt = dict(plan=p.title if p else sub["plan_id"], expires=screens.fmt_date(sub["expires_at"]),
+               devices=sub["devices"])
+    if sub["key_file_id"]:
+        await bot.send_document(uid, sub["key_file_id"], caption=texts.t(lang, "key_delivered_file", **fmt))
+    else:
+        # карточка → затем ключ отдельным сообщением-кодом (с кнопкой «копировать»), как в референсе
+        await bot.send_message(uid, texts.t(lang, "key_delivered", **fmt), disable_web_page_preview=True)
+        if sub["key_text"]:
+            await bot.send_message(uid, f"<code>{sub['key_text']}</code>")
+
+
+async def issue_key(bot: Bot, *, uid: int, plan_id: str, order_id: int | None,
+                    key_text: str | None, key_file_id: str | None, admin_id: int) -> None:
+    """Записывает/продлевает подписку, отправляет ключ клиенту, закрывает заказ, начисляет реферальный бонус."""
+    plan = PLAN_BY_ID[plan_id]
+    lang = db.get_lang(uid)
+    sub = db.create_or_extend_sub(uid, plan.id, plan.days, DEVICES_DEFAULT, order_id, key_text, key_file_id)
+    if order_id:
+        db.set_order_status(order_id, "issued", admin_id)
+    await deliver_key(bot, uid, lang, sub)
+    await _referral_bonus(bot, uid, order_id, plan.id)
+
+
+async def _referral_bonus(bot: Bot, uid: int, order_id: int | None, plan_id: str) -> None:
+    if not order_id or REFERRAL_BONUS_DAYS <= 0:
+        return
+    u = db.get_user(uid)
+    if not (u and u["ref_by"] and u["ref_by"] != uid):
+        return
+    if db.get_active_sub(u["ref_by"]):
+        db.add_days(u["ref_by"], REFERRAL_BONUS_DAYS)
+        ref_sub = db.get_active_sub(u["ref_by"])
+        lang = db.get_lang(u["ref_by"])
+        await safe_send(bot, u["ref_by"], texts.t(lang, "referral_bonus", expires=screens.fmt_date(ref_sub["expires_at"])))
+    else:
+        await notify_admins(bot, f"👥 Реферальный бонус: {screens.user_tag(db.get_user(u['ref_by']))} "
+                                 f"(id <code>{u['ref_by']}</code>) привёл платящего клиента, но сам без подписки — "
+                                 f"начислите при желании: /grant {u['ref_by']} {plan_id}")
+
+
+def schedule(coro) -> None:
+    """Фоновая задача (используется в вебхуке, чтобы ответить RollyPay быстрее 10 с)."""
+    try:
+        asyncio.get_running_loop().create_task(coro)
+    except RuntimeError:
+        asyncio.run(coro)
