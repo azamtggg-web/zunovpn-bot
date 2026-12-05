@@ -165,7 +165,9 @@ async def cmd_start(m: Message, bot: Bot):
             log.warning("set admin commands: %s", e)
     if not is_new:
         await remove_reply_kb(bot, m.from_user.id)  # у старых пользователей могла остаться нижняя клавиатура
-    await send_intro(bot, m.from_user.id)
+    # приветствие (GIF-баннер + «Что умеет этот бот?») показывает сам Telegram ДО кнопки «Старт»
+    # (BotFather → Edit Description Picture + описание бота), поэтому после /start сразу главный экран
+    await send_main(bot, m.from_user.id)
     if is_new and ref and db.get_user(ref):
         lang_ref = L(ref)
         await service.safe_send(bot, ref, texts.t(lang_ref, "invite_referrer_notify"))
