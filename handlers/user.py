@@ -21,6 +21,8 @@ from config import BRAND, CABINET_URL, DEVICES_MAX, DEVICE_ADDON_ID, DEVICE_ADDO
 log = logging.getLogger("user")
 router = Router(name="user")
 LOGO = Path(__file__).with_name("assets") / "logo.jpg"
+BANNER = Path(__file__).with_name("assets") / "banner.mp4"   # приветственная анимация (играет как GIF)
+_banner_file_id: str | None = None                            # Telegram file_id — не загружаем файл при каждом /start
 
 
 class NotBanned(BaseFilter):
@@ -74,10 +76,20 @@ async def send_main(bot: Bot, uid: int, chat_id: int | None = None, remove_kb: b
 
 
 async def send_intro(bot: Bot, uid: int) -> None:
-    """Вступительная карточка: логотип + «Что умеет этот бот?» + кнопка «Старт»."""
+    """Вступительная карточка: анимированный баннер (или логотип) + «Что умеет этот бот?» + кнопка «Старт»."""
+    global _banner_file_id
     lang = L(uid)
     me = await bot.me()
     caption = screens.intro_screen(lang, me.username)
+    if _banner_file_id or BANNER.exists():
+        try:
+            msg = await bot.send_animation(uid, _banner_file_id or FSInputFile(BANNER), caption=caption,
+                                           reply_markup=kb.intro(lang))
+            if msg.animation and msg.animation.file_id:
+                _banner_file_id = msg.animation.file_id
+            return
+        except Exception as e:  # noqa: BLE001 — баннер не отправился, покажем логотип
+            log.warning("banner send failed: %s", e)
     if LOGO.exists():
         await bot.send_photo(uid, FSInputFile(LOGO), caption=caption, reply_markup=kb.intro(lang))
     else:
