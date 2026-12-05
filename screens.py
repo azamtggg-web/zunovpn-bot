@@ -63,6 +63,9 @@ def main_screen(uid: int, lang: str) -> str:
             cabinet,
             t(lang, "star"),
         ]
+        if sub["key_text"]:
+            # ключ — прямо в карточке (как в референсе): Telegram даёт кнопку «копировать» на блоке <code>
+            lines += ["", t(lang, "key_header"), f"<code>{escape(sub['key_text'])}</code>"]
         return t(lang, "header") + "\n\n" + "\n".join(lines)
 
     lines = [

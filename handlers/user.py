@@ -66,14 +66,13 @@ async def send_key(bot: Bot, chat_id: int, uid: int, lang: str) -> None:
 
 
 async def send_main(bot: Bot, uid: int, chat_id: int | None = None, remove_kb: bool = False) -> None:
-    """Главный экран как в референсе: карточка статуса с кнопками внутри сообщения, под ней — ключ."""
+    """Главный экран как в референсе: одна карточка статуса (ключ внутри неё) с кнопками внутри сообщения."""
     lang = L(uid)
     chat_id = chat_id or uid
     if remove_kb:
         await remove_reply_kb(bot, chat_id)
     await bot.send_message(chat_id, screens.main_screen(uid, lang), reply_markup=kb.main_inline(lang, uid),
                            disable_web_page_preview=True)
-    await send_key(bot, chat_id, uid, lang)
 
 
 async def send_intro(bot: Bot, uid: int) -> None:
@@ -219,9 +218,8 @@ async def cb_start(cb: CallbackQuery, bot: Bot):
 @router.callback_query(F.data == "menu")
 async def cb_menu(cb: CallbackQuery, bot: Bot):
     lang = L(cb.from_user.id)
-    # редактируем текущее сообщение до карточки статуса с кнопками, ключ досылаем отдельным сообщением
+    # редактируем текущее сообщение до карточки статуса (ключ — внутри карточки) с кнопками
     await edit(cb, screens.main_screen(cb.from_user.id, lang), kb.main_inline(lang, cb.from_user.id))
-    await send_key(bot, cb.from_user.id, cb.from_user.id, lang)
 
 
 @router.callback_query(F.data == "plans")
