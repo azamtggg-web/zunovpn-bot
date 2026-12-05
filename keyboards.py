@@ -60,7 +60,9 @@ def plans(lang: str) -> InlineKeyboardMarkup:
 
 
 def plan_confirm(lang: str, plan_id: str) -> InlineKeyboardMarkup:
-    pay_txt = f"💳 Оплатить {money(PLAN_BY_ID[plan_id].price)}" if lang == "ru" else f"💳 Pay {money(PLAN_BY_ID[plan_id].price)}"
+    # «Добавить устройство» (dev1) — не тариф, а услуга: берём её цену отдельно
+    price = DEVICE_ADDON_PRICE if plan_id == DEVICE_ADDON_ID else PLAN_BY_ID[plan_id].price
+    pay_txt = f"💳 Оплатить {money(price)}" if lang == "ru" else f"💳 Pay {money(price)}"
     back_txt = "← Назад к тарифам" if lang == "ru" else "← Back to plans"
     return mk([[ib(pay_txt, f"buy:{plan_id}", "primary")], [ib(back_txt, "plans")]])
 
