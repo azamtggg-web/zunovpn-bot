@@ -56,7 +56,7 @@ BOT_USERNAME = _env("BOT_USERNAME").lstrip("@")   # для реферальны�
 # ── Бренд ──
 BRAND = _env("BRAND", "ZunoVPN")
 CABINET_URL = _env("CABINET_URL")             # личный кабинет (необязательно; если пусто — кнопки не будет)
-SUPPORT_CONTACT = _env("SUPPORT_CONTACT", "@your_username")
+SUPPORT_CONTACT = _env("SUPPORT_CONTACT")  # не используется в текстах: поддержка — внутри бота
 SUPPORT_HOURS = _env("SUPPORT_HOURS", "10:00–23:00 (МСК)")
 DEVICES_DEFAULT = int(_env("DEVICES_DEFAULT", "3"))
 DEVICES_MAX = int(_env("DEVICES_MAX", "5"))

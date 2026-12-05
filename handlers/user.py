@@ -5,8 +5,9 @@ import logging
 from pathlib import Path
 
 from aiogram import Bot, F, Router
+from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import BaseFilter, Command, CommandStart
-from aiogram.types import CallbackQuery, FSInputFile, Message, ReplyKeyboardRemove
+from aiogram.types import CallbackQuery, ChatMemberUpdated, FSInputFile, Message, ReplyKeyboardRemove
 
 import config
 import db
@@ -198,10 +199,40 @@ async def cmd_sections(m: Message, bot: Bot):
         await show_invite(bot, uid, lang)
 
 
+def _int(s: str) -> int | None:
+    """Безопасно достать число из callback-данных (битые данные — не падаем)."""
+    try:
+        return int(s)
+    except (TypeError, ValueError):
+        return None
+
+
 @router.message(F.text & ~F.text.startswith("/"))
 async def msg_any(m: Message, bot: Bot):
-    """Любой текст — возвращаем главный экран (нижней клавиатуры больше нет, меню всегда под рукой)."""
-    await send_main(bot, m.from_user.id)
+    """Любой текст от пользователя — обращение в поддержку: копируется админам (без публичного ника),
+    админ отвечает кнопкой «✉️ Ответить», ответ приходит пользователю сюда же."""
+    uid = m.from_user.id
+    if uid in config.ADMIN_IDS:
+        return await m.answer(texts.ADMIN_TEXT_HINT, disable_web_page_preview=True)
+    lang = L(uid)
+    await m.answer(texts.t(lang, "support_got"))
+    who = screens.user_tag(db.get_user(uid))
+    for aid in config.ADMIN_IDS:
+        try:
+            await bot.send_message(aid, texts.SUPPORT_ADMIN_NEW.format(who=who, uid=uid, lang=lang))
+            await m.copy_to(aid)
+        except TelegramAPIError as e:
+            log.warning("поддержка → админ %s: %s", aid, e)
+
+
+@router.my_chat_member()
+async def on_my_member(evt: ChatMemberUpdated, bot: Bot):
+    """Бота добавили в группу/канал — сразу выходим (бот работает только в личке)."""
+    if evt.chat.type in ("group", "supergroup", "channel"):
+        try:
+            await bot.leave_chat(evt.chat.id)
+        except TelegramAPIError as e:
+            log.warning("leave_chat %s: %s", evt.chat.id, e)
 
 
 # ── инлайн-кнопки ──
@@ -275,7 +306,9 @@ async def cb_buy(cb: CallbackQuery, bot: Bot):
 
 @router.callback_query(F.data.startswith("check:"))
 async def cb_check(cb: CallbackQuery, bot: Bot):
-    oid = int(cb.data.split(":", 1)[1])
+    oid = _int(cb.data.split(":", 1)[1])
+    if oid is None:
+        return await cb.answer()
     lang = L(cb.from_user.id)
     order = db.get_order(oid)
     if not order or order["user_id"] != cb.from_user.id:
@@ -296,7 +329,9 @@ async def cb_check(cb: CallbackQuery, bot: Bot):
 
 @router.callback_query(F.data.startswith("paid:"))
 async def cb_paid(cb: CallbackQuery, bot: Bot):
-    oid = int(cb.data.split(":", 1)[1])
+    oid = _int(cb.data.split(":", 1)[1])
+    if oid is None:
+        return await cb.answer()
     lang = L(cb.from_user.id)
     order = db.get_order(oid)
     if not order or order["user_id"] != cb.from_user.id:

@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
 """SQLite-хранилище: пользователи, заказы, подписки."""
+import os
 import sqlite3
 import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-DB_PATH = Path(__file__).with_name("vpnbot.db")
+DB_PATH = Path(os.getenv("ZUNO_DB_PATH") or Path(__file__).with_name("vpnbot.db"))  # тесты подменяют путь
 
 _conn = sqlite3.connect(DB_PATH, check_same_thread=False)
 _conn.row_factory = sqlite3.Row
