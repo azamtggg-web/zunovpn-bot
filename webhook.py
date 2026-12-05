@@ -8,7 +8,7 @@ from aiogram import Bot
 
 import payments
 import service
-from config import WEBHOOK_HOST, WEBHOOK_PATH, WEBHOOK_PORT
+from config import ROLLY_ENABLED, WEBHOOK_HOST, WEBHOOK_PATH, WEBHOOK_PORT
 
 log = logging.getLogger("webhook")
 _runner: web.AppRunner | None = None
@@ -16,6 +16,8 @@ _runner: web.AppRunner | None = None
 
 def make_app(bot: Bot) -> web.Application:
     async def rollypay(request: web.Request) -> web.Response:
+        if not ROLLY_ENABLED:
+            return web.Response(status=404)
         raw = await request.read()
         ts = request.headers.get("X-Timestamp", "")
         sig = request.headers.get("X-Signature", "")

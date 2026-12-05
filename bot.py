@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""ZunoVPN — Telegram-бот магазина VPN. Запуск: python bot.py
-Работает и на обычном сервере, и в Hugging Face Spaces (бесплатно, 24/7): база синхронизируется
-с Dataset-репозиторием, веб-сервер на порту 7860 отвечает /health и принимает вебхуки RollyPay."""
+"""ZunoVPN — Telegram-бот магазина VPN. Запуск: python bot.py (Render: порт из PORT).
+База периодически синхронизируется с приватным Dataset-репозиторием Hugging Face;
+встроенный веб-сервер отвечает /health и принимает вебхуки RollyPay (HMAC)."""
 import asyncio
 import logging
 import sys
@@ -14,6 +14,7 @@ from aiogram.exceptions import TelegramAPIError, TelegramUnauthorizedError
 from aiogram.types import BotCommandScopeChat, ErrorEvent, Update
 from aiohttp.client_exceptions import ClientConnectorError, ClientOSError, ServerDisconnectedError
 from commands import ADMIN_CMDS, USER_CMDS
+from guard import Guard
 
 import hf_store
 hf_store.pull()  # восстановить базу из облака ДО открытия соединения с БД
@@ -104,6 +105,8 @@ async def main() -> None:
     session = AiohttpSession(timeout=20.0)
     bot = Bot(config.BOT_TOKEN, session=session, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     dp = Dispatcher()
+    dp.message.outer_middleware(Guard())          # только личка + антиспам
+    dp.callback_query.outer_middleware(Guard())
     dp.include_routers(admin.router, user.router)
     dp.startup.register(on_startup)
     dp.shutdown.register(on_shutdown)

@@ -96,8 +96,8 @@ T = {
         "en": "⏳ Payment not found yet (status: <code>{status}</code>). If you’ve paid, wait 1–2 minutes and tap “Check payment” again.",
     },
     "order_rejected": {
-        "ru": "❌ <b>По заказу #{oid}</b>\n\nПлатеж не найден. Если деньги списаны — напишите в поддержку {SUPPORT_CONTACT}, разберемся.",
-        "en": "❌ <b>Order #{oid}</b>\n\nPayment not found. If the money was charged — contact support {SUPPORT_CONTACT}, we’ll sort it out.",
+        "ru": "❌ <b>По заказу #{oid}</b>\n\nПлатеж не найден. Если деньги списаны — напишите нам в поддержку (кнопка «🎧 Поддержка» в меню), разберемся.",
+        "en": "❌ <b>Order #{oid}</b>\n\nPayment not found. If the money was charged — message us (the “🎧 Support” button in the menu), we’ll sort it out.",
     },
     "pay_error": {
         "ru": "⚠️ Не удалось создать платеж. Попробуйте еще раз через минуту или напишите в поддержку.",
@@ -148,19 +148,25 @@ T = {
                "<b>2.</b> Скопируйте ваш ключ (кнопка 📋 рядом с сообщением с ключом) и вставьте в приложение: «+» → <i>Добавить из буфера обмена</i>.\n\n"
                "<b>3.</b> Нажмите <b>Подключить</b>. Готово - интернет без ограничений.\n\n"
                "⚠️ Ключ персональный: не передавайте его другим, иначе он будет сброшен.\n"
-               f"Если что-то не получается - напишите в поддержку {SUPPORT_CONTACT}, поможем с настройкой."),
+               "Если что-то не получается - нажмите «🎧 Поддержка» в меню и напишите нам, поможем с настройкой."),
         "en": ("🔌 <b>How to connect</b>\n\n<b>1.</b> Install the app:\n  • <b>Android</b> — Hiddify or v2rayNG\n"
                "  • <b>iPhone</b> — Hiddify or Streisand\n  • <b>Windows / macOS</b> — Hiddify, v2rayN or V2Box\n\n"
                "<b>2.</b> Copy your key (the 📋 button next to the key message) and add it in the app: “+” → <i>Add from clipboard</i>.\n\n"
                "<b>3.</b> Tap <b>Connect</b>. Done — unrestricted internet.\n\n"
                "⚠️ Your key is personal: don’t share it, or it will be reset.\n"
-               f"If something doesn’t work, message support {SUPPORT_CONTACT} — we’ll help you set it up."),
+               "If something doesn’t work, tap “🎧 Support” in the menu and message us — we’ll help you set it up."),
     },
     "support": {
-        "ru": f"🎧 <b>Поддержка</b>\n\nПишите напрямую: {SUPPORT_CONTACT}\n🕒 Часы работы: {SUPPORT_HOURS}\n\n"
-              "В сообщении укажите ваш <code>ID</code> (есть в главном меню) и что именно не работает - так решим вопрос быстрее.",
-        "en": f"🎧 <b>Support</b>\n\nMessage us directly: {SUPPORT_CONTACT}\n🕒 Hours: {SUPPORT_HOURS}\n\n"
-              "Include your <code>ID</code> (see the main screen) and describe what isn’t working — this helps us fix it faster.",
+        "ru": f"🎧 <b>Поддержка</b>\n\nНапишите ваш вопрос прямо здесь — одним сообщением. Ответ придёт в этот же чат.\n"
+              f"🕒 Часы работы: {SUPPORT_HOURS}\n\n"
+              "💡 Если не работает VPN — укажите оператора связи и приложение (например: Мегафон + Hiddify на iPhone).",
+        "en": f"🎧 <b>Support</b>\n\nJust type your question here — one message. We’ll reply in this chat.\n"
+              f"🕒 Hours: {SUPPORT_HOURS}\n\n"
+              "💡 For VPN issues, tell us your carrier and the app (e.g. Megafon + Hiddify on iPhone).",
+    },
+    "support_got": {
+        "ru": "✅ Сообщение передано в поддержку — ответ придёт сюда же.",
+        "en": "✅ Message sent to support — we’ll reply here.",
     },
     "about": {
         "ru": (f"🌴 <b>О сервисе {BRAND}</b>\n\n> ⚡ <b>Высокая скорость</b> и стабильное соединение без ограничений по трафику.\n"
@@ -228,6 +234,12 @@ def t(lang: str, key: str, **kw) -> str:
 
 
 # ── админские тексты (только RU) ──
+SUPPORT_ADMIN_NEW = "✉️ <b>Сообщение в поддержку</b>\nот: {who} · ID <code>{uid}</code> · язык: {lang}"
+ADMIN_REPLY_PROMPT = "✍️ Напишите ответ пользователю <code>{uid}</code> одним сообщением.\n/cancel — отмена."
+ADMIN_REPLY_SENT = "✅ Ответ отправлен."
+ADMIN_TEXT_HINT = ("⚙️ Команды админа: /admin, /orders, /users, /stats, /grant, /broadcast, /ban, /unban, /addadmin.\n"
+                   "Чтобы ответить пользователю — кнопка «✉️ Ответить» под его сообщением.")
+USER_SUPPORT_PREFIX = f"🎧 <b>Поддержка {BRAND}</b>\n\n"
 DEVICE_ADDON_TITLE = f"+1 устройство ({DEVICE_ADDON_PRICE} ₽)"
 
 ADMIN_HELP = (

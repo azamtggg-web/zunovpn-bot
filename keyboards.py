@@ -114,6 +114,11 @@ def my_actions(lang: str) -> InlineKeyboardMarkup:
     return mk([[ib(help_txt, "help", "success"), ib(renew_txt, "plans", "primary")], back(lang)])
 
 
+def support_reply(uid: int) -> InlineKeyboardMarkup:
+    """Кнопка под сообщением пользователя в поддержку: админ жмёт и пишет ответ."""
+    return mk([[ib("✉️ Ответить", f"sup:{uid}", "primary")]])
+
+
 def admin_menu() -> InlineKeyboardMarkup:
     return mk([[ib("🛒 Заказы в работе", "adm:orders", "primary")],
                [ib("📊 Статистика", "adm:stats"), ib("👥 Пользователи", "adm:users")],

@@ -8,6 +8,12 @@ from types import SimpleNamespace
 
 os.environ.setdefault("BOT_TOKEN", "1:test")
 os.environ.setdefault("ADMIN_IDS", "111,222")
+# тестовая база во временном файле — реальная vpnbot.db не трогается
+import tempfile  # noqa: E402
+_tmpdb = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+_tmpdb.close()
+os.unlink(_tmpdb.name)
+os.environ["ZUNO_DB_PATH"] = _tmpdb.name
 
 import config  # noqa: E402
 import db  # noqa: E402

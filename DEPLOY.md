@@ -3,7 +3,7 @@
 | Что | Где |
 |---|---|
 | Сервер бота (24/7, бесплатно) | Render, сервис `zunovpn-bot` → https://zunovpn-bot.onrender.com · дашборд: https://dashboard.render.com/web/srv-dc9tcemk1f9s7382s7jg |
-| Код | GitHub: https://github.com/azamtggg-web/zunovpn-bot (публичный, без секретов) |
+| Код | GitHub: https://github.com/azamtggg-web/zunovpn-bot (**приватный**, без секретов; Render имеет доступ через GitHub-приложение) |
 | База данных | Hugging Face Dataset (приватный): https://huggingface.co/datasets/Azik522/zunovpn-data — файл `vpnbot.db`, синхронизация каждые 20 с при изменениях |
 | Секреты | Переменные окружения в Render (BOT_TOKEN и т.д.); локально — `.env` (RENDER_API_KEY, GITHUB_TOKEN — только для деплоя, в Render не передаются) |
 
@@ -35,3 +35,32 @@
 - Проверка Reality-клиента: access.log `/var/lib/marzban/access.log` (записи `accepted ... [VLESS Reality >> DIRECT] email: N.zuno-<uid>`), ошибки ядра — `/var/lib/marzban/error.log`.
 - Почему так: оператор Мегафон резал «чужой» SNI (www.microsoft.com на нашем IP); при self-steal SNI и сертификат свои, фильтрации по несоответствию нет.
 - Пользователи панели: flow `xtls-rprx-vision` задаётся через API `proxies: {"vless": {"flow": "xtls-rprx-vision"}}` (бот делает это автоматически при выдаче ключа).
+
+## Безопасность (сделано 05.12.2026)
+
+**Бот (код)**
+- `guard.py` — outer-middleware: только личные чаты (группы/каналы игнорируются, бот из них выходит сам), антиспам 4 события/с и 30/мин на пользователя, тексты длиннее 1500 символов отбрасываются.
+- Поддержка — внутри бота: любое сообщение пользователя копируется админам, админ отвечает кнопкой «✉️ Ответить» (`/cancel` — отмена). Публичный ник поддержки нигде не показывается (`SUPPORT_CONTACT` не используется).
+- Все админские команды/кнопки проверяют `ADMIN_IDS`; разбор callback-данных безопасен (`_int`), HTML экранируется.
+- Вебхук RollyPay: всегда проверяется HMAC (`compare_digest`), при выключенном RollyPay отвечает 404; `/health` отдаёт только `ok`.
+- `BOOTSTRAP_ADMIN=0` — первый нажавший «/start» админом не станет.
+- Токен панели Marzban кэшируется на 1 ч, при 401 — один перелогин.
+
+**Render / GitHub / Hugging Face**
+- GitHub-репозиторий приватный (issues/wiki/projects выключены). В истории нет `.env`, БД и секретов (проверено grep по `git log -p`).
+- HF-датасеты `zunovpn-data` (БД) и `zunovpn-bot-code` (устаревшая копия кода) — приватные.
+- Секреты — только в env Render и локальном `.env` (в git не попадает, копирование в репо — по явному списку файлов).
+
+**VPN-сервер (Aeza)**
+- SSH: только ключ (`zunovpn_server_key`), пароль root отключён; `MaxAuthTries 3`, без X11/agent/tcp-forwarding; ufw `limit 22/tcp` + fail2ban (3 попытки → бан 1 ч).
+- ufw: открыты только 22 (limit), 443 (Reality), 8443 (панель). Панель Marzban слушает `127.0.0.1:8445`, наружу — только nginx (TLS, `server: nginx`, `/docs`, `/redoc`, `/openapi.json` → 404, лимиты: логин 10/мин, API 120/мин, подписки 30/мин с IP; перебор → 429).
+- `JWT_SECRET_KEY` панели пересоздан; пароль админа панели — 24 случайных символа.
+- Автообновления безопасности Ubuntu (unattended-upgrades), без авто-перезагрузки.
+- Ежедневный бэкап 03:30 UTC: `/var/backups/zuno/backup-<дата>.tar.gz` (БД Marzban, .env, xray_config, сертификаты, конфиги nginx/sshd/fail2ban, authorized_keys), хранится 14 дней, права 600.
+- Камуфляж Reality: свой домен `45.15.144.211.sslip.io` + RSA-сертификат + nginx-заглушка ZunoVPN (см. выше).
+- Имя профиля в приложении — «ZunoVPN» (без ID и «Marz»).
+
+**Что остаётся на владельце**
+- Revoke токена бота в @BotFather (токен ранее пересылался в чате) → новый токен в Render env `BOT_TOKEN` и в `.env`.
+- Hugging Face → Settings → Profile → убрать настоящее имя в поле Name.
+- @BotFather → @ZunooVPN_bot → Bot Settings → Allow Groups → Turn groups off (бот и так выходит из групп сам).

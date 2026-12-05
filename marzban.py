@@ -47,15 +47,19 @@ class Marzban:
                 return self._token
 
     async def _req(self, s: aiohttp.ClientSession, method: str, path: str, *, json=None, params=None):
-        token = await self._get_token(s)
-        async with s.request(method, f"{self.base}{path}", json=json, params=params,
-                             headers={"Authorization": f"Bearer {token}"}) as r:
-            body = await r.text()
-            if r.status in (200, 201):
-                return await r.json() if body else {}
-            if r.status == 404:
-                return None
-            raise MarzbanError(f"{method} {path}: HTTP {r.status} {body[:300]}")
+        for attempt in (1, 2):
+            token = await self._get_token(s)
+            async with s.request(method, f"{self.base}{path}", json=json, params=params,
+                                 headers={"Authorization": f"Bearer {token}"}) as r:
+                body = await r.text()
+                if r.status in (200, 201):
+                    return await r.json() if body else {}
+                if r.status == 404:
+                    return None
+                if r.status == 401 and attempt == 1:  # токен протух/сброшен — перелогин один раз
+                    self._token, self._token_exp = None, 0
+                    continue
+                raise MarzbanError(f"{method} {path}: HTTP {r.status} {body[:300]}")
 
     async def get_user(self, username: str) -> dict | None:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=25)) as s:

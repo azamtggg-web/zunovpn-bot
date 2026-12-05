@@ -1,11 +1,13 @@
 # -*- coding: utf-8 -*-
 """Админ-часть: заказы, подтверждение оплаты, выдача ключа, статистика, рассылка, ручная выдача, бан."""
 import logging
+from html import escape
 
 from aiogram import Bot, F, Router
 from aiogram.filters import BaseFilter, Command, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
+from aiogram.exceptions import TelegramAPIError
 from aiogram.types import CallbackQuery, Message
 
 import db
@@ -30,10 +32,19 @@ def cb_is_admin(cb: CallbackQuery) -> bool:
     return cb.from_user.id in ADMIN_IDS
 
 
+def _int(s: str) -> int | None:
+    """Безопасно достать число из callback-данных (битые данные — не падаем)."""
+    try:
+        return int(s)
+    except (TypeError, ValueError):
+        return None
+
+
 class AdminStates(StatesGroup):
     waiting_key = State()
     waiting_broadcast = State()
     waiting_broadcast_confirm = State()
+    waiting_reply = State()
 
 
 # ── меню ──
@@ -109,7 +120,9 @@ async def start_key_issue(bot: Bot, msg: Message, state: FSMContext, order_id: i
 async def cb_ok(cb: CallbackQuery, state: FSMContext, bot: Bot):
     if not cb_is_admin(cb):
         return await cb.answer("Нет доступа", show_alert=True)
-    oid = int(cb.data.rsplit(":", 1)[1])
+    oid = _int(cb.data.rsplit(":", 1)[1])
+    if oid is None:
+        return await cb.answer()
     order = db.get_order(oid)
     if not order or order["status"] not in ("awaiting", "new"):
         return await cb.answer("Заказ уже обработан", show_alert=True)
@@ -126,7 +139,9 @@ async def cb_ok(cb: CallbackQuery, state: FSMContext, bot: Bot):
 async def cb_no(cb: CallbackQuery, bot: Bot):
     if not cb_is_admin(cb):
         return await cb.answer("Нет доступа", show_alert=True)
-    oid = int(cb.data.rsplit(":", 1)[1])
+    oid = _int(cb.data.rsplit(":", 1)[1])
+    if oid is None:
+        return await cb.answer()
     order = db.get_order(oid)
     if not order or order["status"] in ("issued", "rejected", "paid"):
         return await cb.answer("Заказ уже обработан", show_alert=True)
@@ -141,7 +156,9 @@ async def cb_no(cb: CallbackQuery, bot: Bot):
 async def cb_key(cb: CallbackQuery, state: FSMContext, bot: Bot):
     if not cb_is_admin(cb):
         return await cb.answer("Нет доступа", show_alert=True)
-    oid = int(cb.data.rsplit(":", 1)[1])
+    oid = _int(cb.data.rsplit(":", 1)[1])
+    if oid is None:
+        return await cb.answer()
     order = db.get_order(oid)
     if not order or order["status"] not in ("paid", "awaiting", "new"):
         return await cb.answer("Заказ уже обработан", show_alert=True)
@@ -328,3 +345,37 @@ async def cb_broadcast(cb: CallbackQuery, state: FSMContext):
     await cb.message.answer(f"📣 Пришлите сообщение для рассылки (текст, фото или видео).\n"
                             f"Получателей: <b>{db.count_users()}</b>. /cancel — отмена.")
     await cb.answer()
+
+
+# ── поддержка: ответ пользователю ──
+@router.callback_query(F.data.startswith("sup:"))
+async def cb_support_reply(cb: CallbackQuery, state: FSMContext):
+    if not cb_is_admin(cb):
+        return await cb.answer("Нет доступа", show_alert=True)
+    uid = _int(cb.data.rsplit(":", 1)[1])
+    if uid is None:
+        return await cb.answer()
+    await state.set_state(AdminStates.waiting_reply)
+    await state.update_data(reply_to=uid)
+    await cb.message.answer(texts.ADMIN_REPLY_PROMPT.format(uid=uid))
+    await cb.answer()
+
+
+@router.message(StateFilter(AdminStates.waiting_reply), IsAdmin(), Command("cancel"))
+async def reply_cancel(m: Message, state: FSMContext):
+    await state.clear()
+    await m.answer("Отменено.")
+
+
+@router.message(StateFilter(AdminStates.waiting_reply), IsAdmin(), F.text)
+async def reply_send(m: Message, bot: Bot, state: FSMContext):
+    data = await state.get_data()
+    await state.clear()
+    uid = data.get("reply_to")
+    if not uid:
+        return await m.answer("Не выбран получатель.")
+    try:
+        await bot.send_message(uid, texts.USER_SUPPORT_PREFIX + escape(m.text.strip()[:3500]))
+        await m.answer(texts.ADMIN_REPLY_SENT)
+    except TelegramAPIError as e:
+        await m.answer(f"⚠️ Не удалось отправить (пользователь заблокировал бота?): {type(e).__name__}")
