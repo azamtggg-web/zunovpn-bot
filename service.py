@@ -8,6 +8,7 @@ from aiogram.exceptions import TelegramAPIError
 
 import db
 import keyboards as kb
+import marzban
 import screens
 import texts
 from config import ADMIN_IDS, DEVICES_DEFAULT, DEVICES_MAX, DEVICE_ADDON_ID, PLAN_BY_ID, REFERRAL_BONUS_DAYS
@@ -71,6 +72,19 @@ async def on_payment_paid(bot: Bot, order_id: int, payment_id: str | None = None
         await grant_device(bot, order["user_id"], order_id, admin_id=0)
         return True
 
+    if marzban.enabled():
+        # автовыдача: создаём пользователя в панели и сразу отправляем ключ клиенту
+        try:
+            await issue_key(bot, uid=order["user_id"], plan_id=order["plan_id"], order_id=order_id,
+                            key_text=None, key_file_id=None, admin_id=0)
+            await notify_admins(bot, "💰 <b>Оплата получена (RollyPay) — ключ выдан автоматически</b>\n"
+                                    + order_brief(order, "авто-оплата"))
+        except Exception as e:  # noqa: BLE001
+            log.exception("auto issue failed")
+            await notify_admins(bot, f"💰 <b>Оплата получена, но автовыдача не удалась</b> ({e}) — выдайте вручную\n"
+                                      + order_brief(order, "авто-оплата"), kb.admin_order(order))
+        return True
+
     await notify_admins(bot, "💰 <b>Оплата получена (RollyPay)</b>\n" + order_brief(order, "авто-оплата"),
                         kb.admin_order(order))
     return True
@@ -110,8 +124,31 @@ async def issue_key(bot: Bot, *, uid: int, plan_id: str, order_id: int | None,
     sub = db.create_or_extend_sub(uid, plan.id, plan.days, DEVICES_DEFAULT, order_id, key_text, key_file_id)
     if order_id:
         db.set_order_status(order_id, "issued", admin_id)
+    if marzban.enabled() and not key_file_id and not key_text:
+        sub = await _panel_provision(uid, sub)
     await deliver_key(bot, uid, lang, sub)
     await _referral_bonus(bot, uid, order_id, plan.id)
+
+
+async def _panel_provision(uid: int, sub):
+    """Создаёт пользователя VPN в Marzban (или продлевает срок) и сохраняет ссылку подписки как ключ."""
+    m = marzban.client()
+    username = marzban.username_for(uid)
+    expire_ts = int(db.parse(sub["expires_at"]).timestamp())
+    muser = await m.get_user(username)
+    if muser is None:
+        days = max(1, screens.days_left(sub["expires_at"]))
+        muser = await m.create_user(username, days, note=f"tg:{uid}")
+        url = muser.get("subscription_url") or ""
+        if not url:
+            raise RuntimeError("панель не вернула ссылку подписки")
+        db.set_sub_key(uid, url)
+        sub = db.get_active_sub(uid)
+    elif not sub["key_text"]:
+        db.set_sub_key(uid, muser.get("subscription_url") or "")
+        sub = db.get_active_sub(uid)
+    await m.set_expire(username, expire_ts)   # срок в панели = сроку подписки в боте (с учётом продлений)
+    return sub
 
 
 async def _referral_bonus(bot: Bot, uid: int, order_id: int | None, plan_id: str) -> None:
@@ -123,6 +160,10 @@ async def _referral_bonus(bot: Bot, uid: int, order_id: int | None, plan_id: str
     if db.get_active_sub(u["ref_by"]):
         db.add_days(u["ref_by"], REFERRAL_BONUS_DAYS)
         ref_sub = db.get_active_sub(u["ref_by"])
+        try:
+            await marzban.sync_expire(u["ref_by"], ref_sub["expires_at"])
+        except Exception as e:  # noqa: BLE001
+            log.warning("referral sync_expire: %s", e)
         lang = db.get_lang(u["ref_by"])
         await safe_send(bot, u["ref_by"], texts.t(lang, "referral_bonus", expires=screens.fmt_date(ref_sub["expires_at"])))
     else:

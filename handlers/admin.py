@@ -10,6 +10,7 @@ from aiogram.types import CallbackQuery, Message
 
 import db
 import keyboards as kb
+import marzban
 import screens
 import service
 import texts
@@ -83,6 +84,20 @@ async def start_key_issue(bot: Bot, msg: Message, state: FSMContext, order_id: i
     if plan_id == DEVICE_ADDON_ID:
         await service.grant_device(bot, uid, order_id, admin_id)
         return await msg.answer(f"📱 +1 устройство начислено: {screens.user_tag(u)} (id <code>{uid}</code>).")
+    if marzban.enabled():
+        # автовыдача: пользователь в панели Marzban создаётся сам, ключ уходит клиенту сразу
+        try:
+            await service.issue_key(bot, uid=uid, plan_id=plan_id, order_id=order_id,
+                                    key_text=None, key_file_id=None, admin_id=admin_id)
+        except Exception as e:  # noqa: BLE001
+            log.exception("auto issue failed")
+            await msg.answer(f"⚠️ Автовыдача не удалась ({e}). Можно ввести ключ вручную — пришлите его сообщением.")
+        else:
+            sub = db.get_active_sub(uid)
+            return await msg.answer(f"✅ Ключ выдан автоматически: {screens.user_tag(u)} → "
+                                    f"до {screens.fmt_date(sub['expires_at'])}"
+                                    f"{f', заказ #{order_id} закрыт' if order_id else ''}.\n"
+                                    f"👤 Пользователь панели: <code>{marzban.username_for(uid)}</code>")
     await state.set_state(AdminStates.waiting_key)
     await state.update_data(order_id=order_id, user_id=uid, plan_id=plan_id)
     who = f"{screens.user_tag(u)} (id <code>{uid}</code>)"

@@ -51,6 +51,9 @@ async def on_startup(bot: Bot) -> None:
     await start_webhook(bot)  # всегда: /health для облака + вебхуки RollyPay
     log.info("RollyPay: %s", "авто-оплата включена" if config.ROLLY_ENABLED
              else "не настроен (ROLLY_API_KEY / ROLLY_SIGNING_SECRET) — ручной режим оплаты")
+    import marzban
+    log.info("Marzban: %s", f"автовыдача ключей включена ({config.MARZBAN_URL})" if marzban.enabled()
+             else "не настроен — ключи выдаются вручную")
     asyncio.create_task(reminder_loop(bot))
     asyncio.create_task(heartbeat())
     if hf_store.enabled():

@@ -75,6 +75,12 @@ ROLLY_ENABLED = bool(ROLLY_API_KEY and ROLLY_SIGNING_SECRET)
 
 # Веб-сервер для приёма вебхуков RollyPay (нужен публичный HTTPS — см. README)
 WEBHOOK_HOST = _env("WEBHOOK_HOST", "0.0.0.0")
+# ── панель VPN Marzban (автовыдача ключей) ──
+MARZBAN_URL = _env("MARZBAN_URL")                 # например https://45.15.144.211.sslip.io:8443
+MARZBAN_ADMIN = _env("MARZBAN_ADMIN", "zuno")     # логин администратора панели
+MARZBAN_PASS = _env("MARZBAN_PASS")               # его пароль
+MARZBAN_INBOUND = _env("MARZBAN_INBOUND", "VLESS Reality")   # тег входящего подключения в xray-конфиге
+
 # порт веб-сервера: Render передаёт $PORT, HF Spaces ждёт 7860, локально 8080
 WEBHOOK_PORT = int(_env("WEBHOOK_PORT") or os.getenv("PORT") or ("7860" if os.getenv("SPACE_ID") else "8080"))
 WEBHOOK_PATH = _env("WEBHOOK_PATH", "/rollypay/webhook")
