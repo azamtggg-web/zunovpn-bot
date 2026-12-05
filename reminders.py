@@ -34,7 +34,7 @@ async def reminder_loop(bot: Bot) -> None:
                 lang = db.get_lang(s["user_id"])
                 try:
                     await bot.send_message(s["user_id"], texts.t(lang, "expired"),
-                                           reply_markup=kb.main_reply(lang), disable_web_page_preview=True)
+                                           reply_markup=kb.main_inline(lang, s["user_id"]), disable_web_page_preview=True)
                 except Exception as e:  # noqa: BLE001
                     log.warning("expired %s: %s", s["user_id"], e)
         except Exception:  # noqa: BLE001

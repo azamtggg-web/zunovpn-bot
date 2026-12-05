@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Клиентская часть: главный экран, тарифы, оплата, устройства, приглашение, поддержка, язык."""
+"""Клиентская часть: вступительная карточка, главный экран (кнопки внутри сообщения), тарифы, оплата,
+устройства, приглашение, поддержка, язык. Нижней клавиатуры нет — всё кликабельно в чате."""
 import logging
+from pathlib import Path
 
 from aiogram import Bot, F, Router
 from aiogram.filters import BaseFilter, Command, CommandStart
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, FSInputFile, Message, ReplyKeyboardRemove
 
 import config
 import db
@@ -18,6 +20,7 @@ from config import BRAND, CABINET_URL, DEVICES_MAX, DEVICE_ADDON_ID, DEVICE_ADDO
 
 log = logging.getLogger("user")
 router = Router(name="user")
+LOGO = Path(__file__).with_name("assets") / "logo.jpg"
 
 
 class NotBanned(BaseFilter):
@@ -42,16 +45,78 @@ async def edit(cb: CallbackQuery, text: str, reply_markup=None) -> None:
     await cb.answer()
 
 
-async def send_main(bot: Bot, uid: int, chat_id: int | None = None) -> None:
-    """Главный экран как в референсе: карточка статуса, под ней — ключ отдельным сообщением."""
-    lang = L(uid)
-    chat_id = chat_id or uid
-    await bot.send_message(chat_id, screens.main_screen(uid, lang), reply_markup=kb.main_reply(lang),
-                           disable_web_page_preview=True)
+async def remove_reply_kb(bot: Bot, chat_id: int) -> None:
+    """Убрать старую нижнюю клавиатуру у тех, кто заходил до редизайна (сообщение сразу удаляется)."""
+    try:
+        m = await bot.send_message(chat_id, "…", reply_markup=ReplyKeyboardRemove())
+        await m.delete()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+async def send_key(bot: Bot, chat_id: int, uid: int, lang: str) -> None:
+    """Ключ отдельным сообщением-кодом: у такого сообщения Telegram показывает кнопку «копировать»."""
     key = screens.key_message(uid)
     if key:
         await bot.send_message(chat_id, texts.t(lang, "key_header"))
         await bot.send_message(chat_id, key)
+
+
+async def send_main(bot: Bot, uid: int, chat_id: int | None = None, remove_kb: bool = False) -> None:
+    """Главный экран как в референсе: карточка статуса с кнопками внутри сообщения, под ней — ключ."""
+    lang = L(uid)
+    chat_id = chat_id or uid
+    if remove_kb:
+        await remove_reply_kb(bot, chat_id)
+    await bot.send_message(chat_id, screens.main_screen(uid, lang), reply_markup=kb.main_inline(lang, uid),
+                           disable_web_page_preview=True)
+    await send_key(bot, chat_id, uid, lang)
+
+
+async def send_intro(bot: Bot, uid: int) -> None:
+    """Вступительная карточка: логотип + «Что умеет этот бот?» + кнопка «Старт»."""
+    lang = L(uid)
+    me = await bot.me()
+    caption = screens.intro_screen(lang, me.username)
+    if LOGO.exists():
+        await bot.send_photo(uid, FSInputFile(LOGO), caption=caption, reply_markup=kb.intro(lang))
+    else:
+        await bot.send_message(uid, caption, reply_markup=kb.intro(lang), disable_web_page_preview=True)
+
+
+# ── разделы (общие для команд и инлайн-кнопок) ──
+async def show_devices(bot: Bot, uid: int, lang: str) -> None:
+    sub = db.get_active_sub(uid)
+    if not sub:
+        return await bot.send_message(uid, texts.t(lang, "no_sub_for_devices"))
+    if sub["devices"] >= DEVICES_MAX:
+        return await bot.send_message(uid, texts.t(lang, "devices_max", max=DEVICES_MAX))
+    await bot.send_message(uid, screens.devices_screen(uid, lang), reply_markup=kb.devices(lang),
+                           disable_web_page_preview=True)
+
+
+async def show_invite(bot: Bot, uid: int, lang: str) -> None:
+    me = await bot.me()
+    await bot.send_message(uid, screens.invite_screen(uid, me.username, lang),
+                           reply_markup=kb.invite_share(screens.invite_url(uid, me.username)),
+                           disable_web_page_preview=True)
+
+
+async def show_my(bot: Bot, uid: int, lang: str) -> None:
+    await bot.send_message(uid, screens.my_screen(uid, lang), reply_markup=kb.my_actions(lang),
+                           disable_web_page_preview=True)
+
+
+async def show_cabinet(bot: Bot, uid: int, lang: str) -> None:
+    if not CABINET_URL:
+        return await show_my(bot, uid, lang)
+    await bot.send_message(uid, screens.cabinet_screen(lang), reply_markup=kb.cabinet(CABINET_URL, lang),
+                           disable_web_page_preview=True)
+
+
+async def show_help(bot: Bot, uid: int, lang: str) -> None:
+    await bot.send_message(uid, texts.t(lang, "help"), disable_web_page_preview=True)
+    await send_key(bot, uid, uid, lang)
 
 
 # ── /start ──
@@ -85,119 +150,63 @@ async def cmd_start(m: Message, bot: Bot):
             await bot.set_my_commands(ADMIN_CMDS, scope=BotCommandScopeChat(chat_id=m.from_user.id))
         except Exception as e:  # noqa: BLE001
             log.warning("set admin commands: %s", e)
-    await send_main(bot, m.from_user.id)
+    if not is_new:
+        await remove_reply_kb(bot, m.from_user.id)  # у старых пользователей могла остаться нижняя клавиатура
+    await send_intro(bot, m.from_user.id)
     if is_new and ref and db.get_user(ref):
         lang_ref = L(ref)
         await service.safe_send(bot, ref, texts.t(lang_ref, "invite_referrer_notify"))
 
 
-# ── нижнее меню (текст кнопок зависит от языка — ловим все варианты) ──
-@router.message(F.text.in_(kb.labels_for("buy")))
-async def msg_buy(m: Message):
-    await m.answer(screens.plans_screen(L(m.from_user.id)), reply_markup=kb.plans(L(m.from_user.id)),
-                   disable_web_page_preview=True)
+# ── команды ──
+@router.message(Command("menu", "help"))
+async def cmd_menu(m: Message, bot: Bot):
+    if (m.text or "").startswith("/help"):
+        return await show_help(bot, m.from_user.id, L(m.from_user.id))
+    await send_main(bot, m.from_user.id, remove_kb=True)
 
 
-@router.message(F.text.in_(kb.labels_for("connect")))
-async def msg_connect(m: Message):
-    lang = L(m.from_user.id)
-    await m.answer(texts.t(lang, "help"), disable_web_page_preview=True)
-    key = screens.key_message(m.from_user.id)
-    if key:
-        await m.answer(texts.t(lang, "key_header"))
-        await m.answer(key)
-
-
-@router.message(F.text.in_(kb.labels_for("devices")))
-async def msg_devices(m: Message):
-    lang = L(m.from_user.id)
-    sub = db.get_active_sub(m.from_user.id)
-    if not sub:
-        return await m.answer(texts.t(lang, "no_sub_for_devices"))
-    if sub["devices"] >= DEVICES_MAX:
-        return await m.answer(texts.t(lang, "devices_max", max=DEVICES_MAX))
-    await m.answer(screens.devices_screen(m.from_user.id, lang), reply_markup=kb.devices(lang),
-                   disable_web_page_preview=True)
-
-
-@router.message(F.text.in_(kb.labels_for("invite")))
-async def msg_invite(m: Message, bot: Bot):
-    me = await bot.me()
-    await m.answer(screens.invite_screen(m.from_user.id, me.username, L(m.from_user.id)),
-                   reply_markup=kb.invite_share(screens.invite_url(m.from_user.id, me.username)),
-                   disable_web_page_preview=True)
-
-
-@router.message(F.text.in_(kb.labels_for("support")))
-async def msg_support(m: Message):
-    await m.answer(texts.t(L(m.from_user.id), "support"), disable_web_page_preview=True)
-
-
-@router.message(F.text.in_(kb.labels_for("about")))
-async def msg_about(m: Message):
-    await m.answer(texts.t(L(m.from_user.id), "about"), disable_web_page_preview=True)
-
-
-@router.message(F.text.in_(kb.labels_for("cabinet")))
-async def msg_cabinet(m: Message):
-    lang = L(m.from_user.id)
-    if not CABINET_URL:
-        return await m.answer(screens.my_screen(m.from_user.id, lang), reply_markup=kb.my_actions(lang),
-                              disable_web_page_preview=True)
-    await m.answer(screens.cabinet_screen(lang), reply_markup=kb.cabinet(CABINET_URL, lang),
-                   disable_web_page_preview=True)
-
-
-@router.message(F.text.in_(kb.labels_for("my")))
-async def msg_my(m: Message):
-    lang = L(m.from_user.id)
-    await m.answer(screens.my_screen(m.from_user.id, lang), reply_markup=kb.my_actions(lang),
-                   disable_web_page_preview=True)
-
-
-@router.message(F.text.in_(kb.labels_for("lang")))
-async def msg_lang(m: Message):
-    await m.answer(screens.lang_screen(L(m.from_user.id)), reply_markup=kb.lang_select(),
-                   disable_web_page_preview=True)
-
-
-@router.message(Command("menu", "my", "invite", "support", "about", "devices", "lang"))
-async def cmd_aliases(m: Message, bot: Bot):
+@router.message(Command("my", "invite", "support", "about", "devices", "lang"))
+async def cmd_sections(m: Message, bot: Bot):
     cmd = (m.text or "").split(maxsplit=1)[0].lstrip("/").split("@")[0]
-    lang = L(m.from_user.id)
+    uid, lang = m.from_user.id, L(m.from_user.id)
     if cmd == "my":
-        return await m.answer(screens.my_screen(m.from_user.id, lang), reply_markup=kb.my_actions(lang),
-                              disable_web_page_preview=True)
-    if cmd == "support":
-        return await m.answer(texts.t(lang, "support"), disable_web_page_preview=True)
-    if cmd == "about":
-        return await m.answer(texts.t(lang, "about"), disable_web_page_preview=True)
-    if cmd == "devices":
-        sub = db.get_active_sub(m.from_user.id)
-        if not sub:
-            return await m.answer(texts.t(lang, "no_sub_for_devices"))
-        return await m.answer(screens.devices_screen(m.from_user.id, lang), reply_markup=kb.devices(lang),
-                              disable_web_page_preview=True)
-    if cmd == "lang":
-        return await m.answer(screens.lang_screen(lang), reply_markup=kb.lang_select())
-    if cmd == "invite":
-        me = await bot.me()
-        return await m.answer(screens.invite_screen(m.from_user.id, me.username, lang),
-                              reply_markup=kb.invite_share(screens.invite_url(m.from_user.id, me.username)),
-                              disable_web_page_preview=True)
+        await show_my(bot, uid, lang)
+    elif cmd == "support":
+        await bot.send_message(uid, texts.t(lang, "support"), disable_web_page_preview=True)
+    elif cmd == "about":
+        await bot.send_message(uid, texts.t(lang, "about"), disable_web_page_preview=True)
+    elif cmd == "devices":
+        await show_devices(bot, uid, lang)
+    elif cmd == "lang":
+        await bot.send_message(uid, screens.lang_screen(lang), reply_markup=kb.lang_select())
+    elif cmd == "invite":
+        await show_invite(bot, uid, lang)
+
+
+@router.message(F.text & ~F.text.startswith("/"))
+async def msg_any(m: Message, bot: Bot):
+    """Любой текст — возвращаем главный экран (нижней клавиатуры больше нет, меню всегда под рукой)."""
     await send_main(bot, m.from_user.id)
 
 
 # ── инлайн-кнопки ──
+@router.callback_query(F.data == "start")
+async def cb_start(cb: CallbackQuery, bot: Bot):
+    try:  # убираем кнопку «Старт» под карточкой
+        await cb.message.edit_reply_markup(reply_markup=None)
+    except Exception:  # noqa: BLE001
+        pass
+    await cb.answer()
+    await send_main(bot, cb.from_user.id)
+
+
 @router.callback_query(F.data == "menu")
 async def cb_menu(cb: CallbackQuery, bot: Bot):
     lang = L(cb.from_user.id)
-    # редактируем текущее сообщение до карточки статуса, ключ досылаем отдельным сообщением
-    await edit(cb, screens.main_screen(cb.from_user.id, lang), None)
-    key = screens.key_message(cb.from_user.id)
-    if key:
-        await bot.send_message(cb.from_user.id, texts.t(lang, "key_header"))
-        await bot.send_message(cb.from_user.id, key)
+    # редактируем текущее сообщение до карточки статуса с кнопками, ключ досылаем отдельным сообщением
+    await edit(cb, screens.main_screen(cb.from_user.id, lang), kb.main_inline(lang, cb.from_user.id))
+    await send_key(bot, cb.from_user.id, cb.from_user.id, lang)
 
 
 @router.callback_query(F.data == "plans")
@@ -300,11 +309,46 @@ async def cb_lang(cb: CallbackQuery, bot: Bot):
 
 
 @router.callback_query(F.data == "help")
-async def cb_help(cb: CallbackQuery):
-    lang = L(cb.from_user.id)
-    await cb.message.answer(texts.t(lang, "help"), disable_web_page_preview=True)
-    key = screens.key_message(cb.from_user.id)
-    if key:
-        await cb.message.answer(texts.t(lang, "key_header"))
-        await cb.message.answer(key)
+async def cb_help(cb: CallbackQuery, bot: Bot):
     await cb.answer()
+    await show_help(bot, cb.from_user.id, cb.message.chat.id, L(cb.from_user.id))
+
+
+@router.callback_query(F.data == "devices")
+async def cb_devices(cb: CallbackQuery, bot: Bot):
+    await cb.answer()
+    await show_devices(bot, cb.from_user.id, L(cb.from_user.id))
+
+
+@router.callback_query(F.data == "invite")
+async def cb_invite(cb: CallbackQuery, bot: Bot):
+    await cb.answer()
+    await show_invite(bot, cb.from_user.id, L(cb.from_user.id))
+
+
+@router.callback_query(F.data == "support")
+async def cb_support(cb: CallbackQuery, bot: Bot):
+    await cb.answer()
+    await bot.send_message(cb.from_user.id, texts.t(L(cb.from_user.id), "support"), disable_web_page_preview=True)
+
+
+@router.callback_query(F.data == "about")
+async def cb_about(cb: CallbackQuery, bot: Bot):
+    await cb.answer()
+    await bot.send_message(cb.from_user.id, texts.t(L(cb.from_user.id), "about"), disable_web_page_preview=True)
+
+
+@router.callback_query(F.data.in_(("cabinet", "my")))
+async def cb_cabinet(cb: CallbackQuery, bot: Bot):
+    await cb.answer()
+    lang = L(cb.from_user.id)
+    if cb.data == "my" or not CABINET_URL:
+        await show_my(bot, cb.from_user.id, lang)
+    else:
+        await show_cabinet(bot, cb.from_user.id, lang)
+
+
+@router.callback_query(F.data == "lang")
+async def cb_lang_screen(cb: CallbackQuery, bot: Bot):
+    await cb.answer()
+    await bot.send_message(cb.from_user.id, screens.lang_screen(L(cb.from_user.id)), reply_markup=kb.lang_select())

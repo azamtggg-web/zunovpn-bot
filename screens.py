@@ -63,7 +63,7 @@ def main_screen(uid: int, lang: str) -> str:
             cabinet,
             t(lang, "star"),
         ]
-        return t(lang, "header") + "\n\n" + quote(lines)
+        return t(lang, "header") + "\n\n" + "\n".join(lines)
 
     lines = [
         t(lang, "status_none"),
@@ -73,7 +73,20 @@ def main_screen(uid: int, lang: str) -> str:
         cabinet,
         t(lang, "star"),
     ]
-    return t(lang, "header") + "\n\n" + quote(lines) + "\n\n" + t(lang, "no_sub_hint")
+    return t(lang, "header") + "\n\n" + "\n".join(lines) + "\n\n" + t(lang, "no_sub_hint")
+
+
+def intro_screen(lang: str, bot_username: str) -> str:
+    """Вступительная карточка (под логотипом): «Что умеет этот бот?» — как в референсе, но без пробного периода."""
+    return "\n".join([
+        t(lang, "intro_title"), "",
+        t(lang, "intro_try"),
+        t(lang, "intro_feat1"),
+        t(lang, "intro_feat2"),
+        t(lang, "intro_feat3", devices=DEVICES_DEFAULT),
+        t(lang, "intro_support"),
+        "", f"@{bot_username}",
+    ])
 
 
 def key_message(uid: int) -> str | None:

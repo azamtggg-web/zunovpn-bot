@@ -1,0 +1,85 @@
+# -*- coding: utf-8 -*-
+"""Локальная проверка логики без Telegram: БД, экраны, клавиатуры, подпись вебхука."""
+import hashlib
+import hmac
+import json
+import os
+from types import SimpleNamespace
+
+os.environ.setdefault("BOT_TOKEN", "1:test")
+os.environ.setdefault("ADMIN_IDS", "111,222")
+
+import config  # noqa: E402
+import db  # noqa: E402
+import keyboards as kb  # noqa: E402
+import payments  # noqa: E402
+import screens  # noqa: E402
+import texts  # noqa: E402
+from handlers import admin, user  # noqa: E402,F401
+from webhook import _order_id_from  # noqa: E402
+
+db.init()
+u = SimpleNamespace(id=7323376210, username="tester", first_name="Тест")
+assert db.upsert_user(u, ref_by=None) is True
+assert db.upsert_user(u, ref_by=None) is False
+
+lang = db.get_lang(u.id)
+print("=== главный экран (без подписки) ===")
+print(screens.main_screen(u.id, lang))
+print("\n=== экран оплаты ===")
+print(screens.plans_screen(lang))
+print("\n=== тарифы → inline JSON (style) ===")
+print(json.dumps(kb.plans(lang).model_dump(mode="json", by_alias=True), ensure_ascii=False)[:260])
+print("\n=== нижнее меню (reply) ===")
+print(json.dumps(kb.main_inline(lang, u.id).model_dump(mode="json", by_alias=True), ensure_ascii=False)[:220])
+
+oid = db.create_order(u.id, "m3", config.PLAN_BY_ID["m3"].price, via="rollypay")
+db.set_payment_id(oid, "pay_abc")
+db.set_order_status(oid, "paid")
+order = db.get_order(oid)
+print("\n=== экран платежа ===")
+print(screens.pay_url_screen(lang, order))
+
+sub = db.create_or_extend_sub(u.id, "m3", 90, 3, oid, "https://key.zunovpn.example/sub/AbC123", None)
+db.set_order_status(oid, "issued", 111)
+print("\n=== главный экран (с подпиской) + ключ ===")
+print(screens.main_screen(u.id, lang))
+print(screens.key_message(u.id))
+print("\n=== моя подписка ===")
+print(screens.my_screen(u.id, lang))
+print("\n=== устройства ===")
+print(screens.devices_screen(u.id, lang))
+print("докупили 1 → устройств:", db.add_devices(u.id, 1, config.DEVICES_MAX))
+print("\n=== приглашение ===")
+print(screens.invite_screen(u.id, "zunovpn_bot", lang))
+print("\n=== продление: +30 дн. ===")
+sub2 = db.create_or_extend_sub(u.id, "m1", 30, 3, None, None, None)
+print("было", sub["expires_at"], "→ стало", sub2["expires_at"])
+
+print("\n=== EN ===")
+db.set_lang(u.id, "en")
+print(screens.main_screen(u.id, "en"))
+print(screens.plans_screen("en"))
+db.set_lang(u.id, "ru")
+
+print("\n=== статистика ===")
+print(db.stats())
+
+secret = "s3cret"
+body = json.dumps({"event_type": "payment.paid", "order_id": "zunovpn-5"}).encode()
+ts = "1700000000"
+sig = hmac.new(secret.encode(), (ts + ".").encode() + body, hashlib.sha256).hexdigest()
+backup = payments.ROLLY_SIGNING_SECRET
+payments.ROLLY_SIGNING_SECRET = secret
+print("\nподпись верна:", payments.verify_signature(ts, body, sig), "| ложная:", payments.verify_signature(ts, body, "00"))
+payments.ROLLY_SIGNING_SECRET = backup
+print("order_id из вебхука:", _order_id_from({"order_id": "zunovpn-5"}), "|",
+      _order_id_from({"metadata": {"order_ref": "zunovpn-42"}}), "|", _order_id_from({}))
+
+# все клиентские тексты форматируются без ошибок на обоих языках
+for key in texts.T:
+    for lng in ("ru", "en"):
+        texts.t(lng, key, uid=1, plan="p", devices=1, dw="x", expires="01.01.2030", days=1, dd="d", url="u",
+                host="h", oid=1, title="t", price="1", days_=1, dd_=1, status="s", n=1, n_paid=1, bonus="",
+                max=5, note="", badge="", save="", ptitle="pt", pdetails="pd", SUPPORT_CONTACT="@s", SUPPORT_HOURS="24/7")
+print("тексты: OK")

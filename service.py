@@ -86,7 +86,7 @@ async def grant_device(bot: Bot, uid: int, order_id: int, admin_id: int) -> None
         return
     from texts import devices_word
     await safe_send(bot, uid, texts.t(lang, "device_added", devices=devices, dw=devices_word(lang, devices)),
-                    reply_markup=kb.main_reply(lang))
+                    reply_markup=kb.main_inline(lang, uid))
 
 
 async def deliver_key(bot: Bot, uid: int, lang: str, sub) -> None:

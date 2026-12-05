@@ -1,41 +1,24 @@
 # -*- coding: utf-8 -*-
-"""Клавиатуры. С Bot API 9.4 кнопки красятся: primary (синяя), success (зелёная), danger (красная)."""
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton, ReplyKeyboardMarkup
+"""Клавиатуры. Нижней (reply) клавиатуры нет — все кнопки инлайн, внутри сообщений.
+С Bot API 9.4 кнопки красятся: primary (синяя), success (зелёная), danger (красная)."""
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-from config import CABINET_URL, CURRENCY, DEVICE_ADDON_ID, DEVICE_ADDON_PRICE, LANGS, PLAN_BY_ID, PLANS
+from config import ADMIN_IDS, CABINET_URL, CURRENCY, DEVICE_ADDON_ID, DEVICE_ADDON_PRICE, LANGS, PLAN_BY_ID, PLANS
 from texts import t
 
-# подписи нижнего меню по языкам (действие → текст кнопки). Нажатия ловим по любому из вариантов.
+# подписи кнопок главного экрана по языкам
 LABELS = {
-    "ru": {"buy": "💳 Купить подписку", "connect": "🔌 Подключиться", "devices": "📱 Устройства",
+    "ru": {"buy": "💳 Купить подписку", "connect": "🔁 Подключиться", "devices": "📱 Устройства",
            "invite": "👥 Пригласить", "support": "🎧 Поддержка", "cabinet": "👤 Личный кабинет",
-           "about": "🌴 О сервисе", "lang": "🌐 Язык", "my": "📱 Моя подписка"},
-    "en": {"buy": "💳 Buy subscription", "connect": "🔌 How to connect", "devices": "📱 Devices",
-           "invite": "👥 Invite a friend", "support": "🎧 Support", "cabinet": "👤 Dashboard",
-           "about": "🌴 About", "lang": "🌐 Language", "my": "📱 My subscription"},
+           "about": "🌳 О сервисе", "lang": "🌐 Язык", "my": "📱 Моя подписка"},
+    "en": {"buy": "💳 Buy subscription", "connect": "🔁 Connect", "devices": "📱 Devices",
+           "invite": "👥 Invite", "support": "🎧 Support", "cabinet": "👤 Dashboard",
+           "about": "🌳 About", "lang": "🌐 Language", "my": "📱 My subscription"},
 }
-
-
-def labels_for(action: str) -> set[str]:
-    return {LABELS[lang][action] for lang in LABELS}
 
 
 def money(amount: int) -> str:
     return f"{amount:,}".replace(",", " ") + f" {CURRENCY}"
-
-
-def main_reply(lang: str) -> ReplyKeyboardMarkup:
-    """Нижнее меню — как в референсе: две широкие цветные кнопки + три ряда по две."""
-    second_row = ("cabinet" if CABINET_URL else "my", "invite")
-    rows = [
-        [KeyboardButton(text=LABELS[lang]["buy"], style="primary")],
-        [KeyboardButton(text=LABELS[lang]["connect"], style="success")],
-        [KeyboardButton(text=LABELS[lang]["devices"]), KeyboardButton(text=LABELS[lang]["invite"])],
-        [KeyboardButton(text=LABELS[lang]["support"]), KeyboardButton(text=LABELS[lang][second_row[0]])],
-        [KeyboardButton(text=LABELS[lang]["about"]), KeyboardButton(text=LABELS[lang]["lang"])],
-    ]
-    return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True, is_persistent=True,
-                               input_field_placeholder="…" if lang == "ru" else "Message…")
 
 
 def ib(text: str, cb: str, style: str | None = None) -> InlineKeyboardButton:
@@ -48,6 +31,28 @@ def mk(rows) -> InlineKeyboardMarkup:
 
 def back(lang: str, cb: str = "menu") -> list[InlineKeyboardButton]:
     return [ib("← Главное меню" if lang == "ru" else "← Main menu", cb, "danger")]
+
+
+def main_inline(lang: str, uid: int | None = None) -> InlineKeyboardMarkup:
+    """Главный экран «как в референсе», но без нижней клавиатуры: две широкие цветные кнопки + ряды по две."""
+    L = LABELS[lang]
+    cab = ([InlineKeyboardButton(text=f"{L['cabinet']} ↗", url=CABINET_URL)] if CABINET_URL
+           else [ib(L["my"], "my")])
+    rows = [
+        [ib(L["buy"], "plans", "primary")],
+        [ib(L["connect"], "help", "success")],
+        [ib(L["devices"], "devices"), ib(L["invite"], "invite")],
+        [ib(L["support"], "support"), *cab],
+        [ib(L["about"], "about"), ib(L["lang"], "lang")],
+    ]
+    if uid is not None and uid in ADMIN_IDS:
+        rows.append([ib("⚙️ Админ-панель" if lang == "ru" else "⚙️ Admin panel", "adm:menu", "danger")])
+    return mk(rows)
+
+
+def intro(lang: str) -> InlineKeyboardMarkup:
+    """Вступительная карточка: одна синяя кнопка «Старт»."""
+    return mk([[ib("Старт" if lang == "ru" else "Start", "start", "primary")]])
 
 
 def plans(lang: str) -> InlineKeyboardMarkup:
@@ -92,7 +97,7 @@ def devices(lang: str) -> InlineKeyboardMarkup:
 
 def cabinet(url: str, lang: str) -> InlineKeyboardMarkup:
     txt = "🔗 Открыть личный кабинет" if lang == "ru" else "🔗 Open dashboard"
-    return mk([[InlineKeyboardButton(text=txt, url=url, style="primary")]])
+    return mk([[InlineKeyboardButton(text=txt, url=url, style="primary")], back(lang)])
 
 
 def lang_select() -> InlineKeyboardMarkup:
@@ -106,7 +111,7 @@ def invite_share(query: str) -> InlineKeyboardMarkup:
 def my_actions(lang: str) -> InlineKeyboardMarkup:
     help_txt = "🔌 Как подключить" if lang == "ru" else "🔌 How to connect"
     renew_txt = "💳 Продлить" if lang == "ru" else "💳 Renew"
-    return mk([[ib(help_txt, "help", "success"), ib(renew_txt, "plans", "primary")]])
+    return mk([[ib(help_txt, "help", "success"), ib(renew_txt, "plans", "primary")], back(lang)])
 
 
 def admin_menu() -> InlineKeyboardMarkup:
