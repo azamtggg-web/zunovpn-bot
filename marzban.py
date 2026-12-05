@@ -70,9 +70,8 @@ class Marzban:
             "data_limit": 0,
             "data_limit_reset_strategy": "no_reset",
             "note": note,
-            "proxies": {"vless": {}},
+            "proxies": {"vless": {"flow": "xtls-rprx-vision"}},  # Vision — прячет TLS-in-TLS
             "inbounds": {"vless": [MARZBAN_INBOUND]},
-            "proxy_settings": {"vless": {"flow": "xtls-rprx-vision"}},
         }
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=25)) as s:
             try:
@@ -88,6 +87,11 @@ class Marzban:
         """Продлить/изменить срок пользователя (Marzban сам отключит его по истечении)."""
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=25)) as s:
             return await self._req(s, "PUT", f"/api/user/{username}", json={"expire": int(expire_ts)})
+
+    async def update_user(self, username: str, data: dict) -> dict | None:
+        """Частично обновить пользователя панели (например, {"proxies": {"vless": {"flow": "xtls-rprx-vision"}}})."""
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=25)) as s:
+            return await self._req(s, "PUT", f"/api/user/{username}", json=data)
 
     async def remove_user(self, username: str) -> None:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=25)) as s:
