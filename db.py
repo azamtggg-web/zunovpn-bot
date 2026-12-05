@@ -237,6 +237,13 @@ def create_or_extend_sub(uid: int, plan_id: str, days: int, devices: int, order_
     return get_active_sub(uid)
 
 
+def set_sub_key(uid: int, key_text: str) -> None:
+    """Запомнить ключ (ссылку подписки) для активной подписки пользователя."""
+    cur = _one("SELECT id FROM subs WHERE user_id=? AND active=1 ORDER BY id DESC LIMIT 1", uid)
+    if cur:
+        _q("UPDATE subs SET key_text=?, key_file_id=NULL WHERE id=?", key_text, cur["id"])
+
+
 def add_days(uid: int, days: int) -> None:
     cur = get_active_sub(uid)
     if cur:
