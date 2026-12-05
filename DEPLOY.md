@@ -3,7 +3,7 @@
 | Что | Где |
 |---|---|
 | Сервер бота (24/7, бесплатно) | Render, сервис `zunovpn-bot` → https://zunovpn-bot.onrender.com · дашборд: https://dashboard.render.com/web/srv-dc9tcemk1f9s7382s7jg |
-| Код | GitHub: https://github.com/azamtggg-web/zunovpn-bot (**приватный**, без секретов; Render имеет доступ через GitHub-приложение) |
+| Код | GitHub: https://github.com/azamtggg-web/zunovpn-bot (без секретов; пока публичный — Render не видит приватную копию, пока его GitHub-приложение не подключено к репозиторию; после подключения → делаем приватным) |
 | База данных | Hugging Face Dataset (приватный): https://huggingface.co/datasets/Azik522/zunovpn-data — файл `vpnbot.db`, синхронизация каждые 20 с при изменениях |
 | Секреты | Переменные окружения в Render (BOT_TOKEN и т.д.); локально — `.env` (RENDER_API_KEY, GITHUB_TOKEN — только для деплоя, в Render не передаются) |
 
@@ -47,7 +47,7 @@
 - Токен панели Marzban кэшируется на 1 ч, при 401 — один перелогин.
 
 **Render / GitHub / Hugging Face**
-- GitHub-репозиторий приватный (issues/wiki/projects выключены). В истории нет `.env`, БД и секретов (проверено grep по `git log -p`).
+- GitHub-репозиторий: issues/wiki/projects выключены; приватность — после того как Render получит доступ (см. «Что остаётся на владельце»). В истории нет `.env`, БД и секретов (проверено grep по `git log -p`).
 - HF-датасеты `zunovpn-data` (БД) и `zunovpn-bot-code` (устаревшая копия кода) — приватные.
 - Секреты — только в env Render и локальном `.env` (в git не попадает, копирование в репо — по явному списку файлов).
 
@@ -62,5 +62,6 @@
 
 **Что остаётся на владельце**
 - Revoke токена бота в @BotFather (токен ранее пересылался в чате) → новый токен в Render env `BOT_TOKEN` и в `.env`.
+- GitHub → Settings → Applications → Render (GitHub App) → Configure → отметить `zunovpn-bot` → Save. После этого репозиторий можно сделать приватным (иначе Render не может его скачать — проверено: деплой падает с 404).
 - Hugging Face → Settings → Profile → убрать настоящее имя в поле Name.
 - @BotFather → @ZunooVPN_bot → Bot Settings → Allow Groups → Turn groups off (бот и так выходит из групп сам).
