@@ -20,8 +20,9 @@ from config import BRAND, CABINET_URL, DEVICES_MAX, DEVICE_ADDON_ID, DEVICE_ADDO
 
 log = logging.getLogger("user")
 router = Router(name="user")
-LOGO = Path(__file__).with_name("assets") / "logo.jpg"
-BANNER = Path(__file__).with_name("assets") / "banner.mp4"   # приветственная анимация (играет как GIF)
+_ASSETS = Path(__file__).resolve().parent.parent / "assets"
+LOGO = _ASSETS / "logo.jpg"
+BANNER = _ASSETS / "banner.mp4"   # приветственная анимация (играет как GIF)
 _banner_file_id: str | None = None                            # Telegram file_id — не загружаем файл при каждом /start
 
 
