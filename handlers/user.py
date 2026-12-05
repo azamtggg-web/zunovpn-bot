@@ -77,6 +77,14 @@ async def cmd_start(m: Message, bot: Bot):
             await bot.set_my_commands(ADMIN_CMDS, scope=BotCommandScopeChat(chat_id=m.from_user.id))
         except Exception as e:  # noqa: BLE001
             log.warning("set admin commands: %s", e)
+    elif m.from_user.id in config.ADMIN_IDS:
+        # админ заходит (в т.ч. впервые) — показываем ему меню команд администратора
+        try:
+            from commands import ADMIN_CMDS
+            from aiogram.types import BotCommandScopeChat
+            await bot.set_my_commands(ADMIN_CMDS, scope=BotCommandScopeChat(chat_id=m.from_user.id))
+        except Exception as e:  # noqa: BLE001
+            log.warning("set admin commands: %s", e)
     await send_main(bot, m.from_user.id)
     if is_new and ref and db.get_user(ref):
         lang_ref = L(ref)
