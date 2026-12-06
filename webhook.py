@@ -9,6 +9,7 @@ from collections import defaultdict, deque
 from aiohttp import web
 from aiogram import Bot
 
+import db
 import legal
 import payments
 import service
@@ -91,8 +92,27 @@ def make_app(bot: Bot) -> web.Application:
         res = await service.wipe_all_keys()
         return web.json_response(res)
 
+    async def admin_order_delete(request: web.Request) -> web.Response:
+        """Служебная операция владельца: удалить один заказ без выданного ключа.
+        Тело: {"order_id": N}. Защита та же — X-Admin-Secret."""
+        if not ADMIN_API_SECRET or not hmac.compare_digest(request.headers.get("X-Admin-Secret", ""), ADMIN_API_SECRET):
+            return web.Response(status=404)
+        try:
+            oid = int((await request.json()).get("order_id"))
+        except Exception:
+            return web.json_response({"error": "order_id (int) required"}, status=400)
+        try:
+            row = db.delete_order(oid)
+        except ValueError as e:
+            return web.json_response({"error": str(e)}, status=409)
+        if not row:
+            return web.json_response({"error": "order not found"}, status=404)
+        return web.json_response({"deleted": oid, "user_id": row["user_id"], "plan_id": row["plan_id"],
+                                  "amount": row["amount"], "status": row["status"]})
+
     app = web.Application(middlewares=[web_guard])
     app.router.add_post(WEBHOOK_PATH, rollypay)
+    app.router.add_post("/admin/orders/delete", admin_order_delete)
     app.router.add_post("/admin/wipe", admin_wipe)
     app.router.add_get("/legal", legal_index)
     app.router.add_get("/legal/", legal_index)

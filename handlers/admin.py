@@ -214,6 +214,24 @@ async def cmd_grant(m: Message, state: FSMContext, bot: Bot):
 
 
 # ── статистика / пользователи ──
+@router.message(Command("delorder"), IsAdmin())
+async def cmd_delorder(m: Message):
+    """/delorder <id> — удалить заказ, по которому ещё не выдан ключ (тестовый/ошибочный)."""
+    parts = (m.text or "").split()
+    oid = _int(parts[1]) if len(parts) > 1 else None
+    if oid is None:
+        return await m.answer("Использование: <code>/delorder &lt;номер заказа&gt;</code>")
+    try:
+        row = db.delete_order(oid)
+    except ValueError as e:
+        return await m.answer(f"⛔ Заказ №{oid}: {e}")
+    if not row:
+        return await m.answer(f"Заказ №{oid} не найден.")
+    await m.answer(f"🗑 Заказ №{oid} удалён\n"
+                   f"Пользователь: <code>{row['user_id']}</code> · тариф <code>{row['plan_id']}</code> · "
+                   f"{row['amount']} ₽ · статус <code>{row['status']}</code>")
+
+
 @router.message(Command("stats"), IsAdmin())
 async def cmd_stats(m: Message):
     await m.answer(stats_text())

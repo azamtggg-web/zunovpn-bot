@@ -210,6 +210,18 @@ def open_orders(limit: int = 20):
     return _all("SELECT * FROM orders WHERE status IN ('awaiting','paid') ORDER BY id DESC LIMIT ?", limit)
 
 
+def delete_order(oid: int) -> dict | None:
+    """Удалить заказ, по которому ещё не выдан ключ. Возвращает удалённую строку или None.
+    ValueError — если ключ уже выдан (такой заказ можно только отменить через админку, не теряя историю)."""
+    row = get_order(oid)
+    if not row:
+        return None
+    if row["status"] == "issued":
+        raise ValueError("по заказу уже выдан ключ — удаление запрещено")
+    _q("DELETE FROM orders WHERE id=?", oid)
+    return dict(row)
+
+
 def stats() -> dict:
     out = {
         "users": count_users(),
