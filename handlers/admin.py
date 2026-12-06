@@ -379,3 +379,31 @@ async def reply_send(m: Message, bot: Bot, state: FSMContext):
         await m.answer(texts.ADMIN_REPLY_SENT)
     except TelegramAPIError as e:
         await m.answer(f"⚠️ Не удалось отправить (пользователь заблокировал бота?): {type(e).__name__}")
+
+
+# ── полный сброс ключей (тестовые данные) ──
+@router.message(Command("wipe"), IsAdmin())
+async def cmd_wipe(m: Message):
+    await m.answer("⚠️ <b>Удалить ВСЕ выданные ключи и подписки?</b>\n\n"
+                   "Будут удалены: пользователи в панели Marzban, все подписки и заказы в статусе «выдан/отклонён». "
+                   "Пользователи бота и ожидающие оплаты заказы останутся.",
+                   reply_markup=kb.wipe_confirm(), disable_web_page_preview=True)
+
+
+@router.callback_query(F.data.in_(("adm:wipe:yes", "adm:wipe:no")))
+async def cb_wipe(cb: CallbackQuery):
+    if not cb_is_admin(cb):
+        return await cb.answer("Нет доступа", show_alert=True)
+    if cb.data == "adm:wipe:no":
+        try:
+            await cb.message.edit_reply_markup(reply_markup=None)
+        except Exception:  # noqa: BLE001
+            pass
+        return await cb.answer("Отменено")
+    await cb.answer("Удаляю…")
+    res = await service.wipe_all_keys()
+    try:
+        await cb.message.edit_text(f"🧹 <b>Готово.</b>\nУдалено подписок: <b>{res['subs']}</b>, заказов: <b>{res['orders']}</b>, "
+                                   f"пользователей панели: <b>{res['panel_users_removed']}</b>.")
+    except Exception:  # noqa: BLE001
+        pass

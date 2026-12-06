@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """Веб-сервер для вебхуков RollyPay (aiohttp). Работает в одном процессе с ботом."""
+import hmac
 import json
 import logging
 
@@ -9,7 +10,7 @@ from aiogram import Bot
 import legal
 import payments
 import service
-from config import ROLLY_ENABLED, WEBHOOK_HOST, WEBHOOK_PATH, WEBHOOK_PORT
+from config import ADMIN_API_SECRET, ROLLY_ENABLED, WEBHOOK_HOST, WEBHOOK_PATH, WEBHOOK_PORT
 
 log = logging.getLogger("webhook")
 _runner: web.AppRunner | None = None
@@ -54,8 +55,17 @@ def make_app(bot: Bot) -> web.Application:
         return web.Response(text=html, content_type="text/html", charset="utf-8",
                             headers={"Cache-Control": "no-cache"})
 
+    async def admin_wipe(request: web.Request) -> web.Response:
+        """Служебная операция владельца: удалить все выданные ключи и подписки (тестовые).
+        Защита: заголовок X-Admin-Secret = ADMIN_API_SECRET (только если секрет задан)."""
+        if not ADMIN_API_SECRET or not hmac.compare_digest(request.headers.get("X-Admin-Secret", ""), ADMIN_API_SECRET):
+            return web.Response(status=404)
+        res = await service.wipe_all_keys()
+        return web.json_response(res)
+
     app = web.Application()
     app.router.add_post(WEBHOOK_PATH, rollypay)
+    app.router.add_post("/admin/wipe", admin_wipe)
     app.router.add_get("/legal", legal_index)
     app.router.add_get("/legal/", legal_index)
     app.router.add_get("/legal/{doc}", legal_doc)

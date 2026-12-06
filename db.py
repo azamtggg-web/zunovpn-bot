@@ -225,6 +225,25 @@ def stats() -> dict:
 
 
 # ── подписки ──
+def all_subs_users() -> list:
+    """user_id всех, у кого есть/была подписка (для очистки панели)."""
+    return _all("SELECT DISTINCT user_id FROM subs")
+
+
+def wipe_subs_and_orders(order_statuses: tuple = ("issued", "rejected")) -> dict:
+    """Тестовые данные: удалить все подписки (и ключи в них) и заказы с указанными статусами.
+    Пользователи (и админы) остаются. Возвращает счётчики."""
+    with _lock:
+        subs = _conn.execute("SELECT COUNT(*) FROM subs").fetchone()[0]
+        _conn.execute("DELETE FROM subs")
+        q = ",".join("?" for _ in order_statuses)
+        orders = _conn.execute(f"DELETE FROM orders WHERE status IN ({q})", tuple(order_statuses)).rowcount
+        _conn.commit()
+    global _dirty
+    _dirty = True
+    return {"subs": int(subs), "orders": int(orders)}
+
+
 def get_active_sub(uid: int):
     return _one("SELECT * FROM subs WHERE user_id=? AND active=1 AND expires_at>? ORDER BY expires_at DESC LIMIT 1",
                 uid, iso(utcnow()))
