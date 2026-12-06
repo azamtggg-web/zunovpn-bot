@@ -6,6 +6,7 @@ import logging
 from aiohttp import web
 from aiogram import Bot
 
+import legal
 import payments
 import service
 from config import ROLLY_ENABLED, WEBHOOK_HOST, WEBHOOK_PATH, WEBHOOK_PORT
@@ -39,8 +40,25 @@ def make_app(bot: Bot) -> web.Application:
     async def health(_: web.Request) -> web.Response:
         return web.Response(text="ok")
 
+    async def legal_index(_: web.Request) -> web.Response:
+        return web.Response(text=legal.index_page(), content_type="text/html", charset="utf-8")
+
+    async def legal_doc(request: web.Request) -> web.Response:
+        doc = request.match_info.get("doc", "")
+        if doc not in legal.DOCS:
+            return web.Response(status=404, text="not found")
+        lang = request.query.get("lang", "ru")
+        if lang not in ("ru", "en"):
+            lang = "ru"
+        html = legal.html_page(doc, lang)
+        return web.Response(text=html, content_type="text/html", charset="utf-8",
+                            headers={"Cache-Control": "no-cache"})
+
     app = web.Application()
     app.router.add_post(WEBHOOK_PATH, rollypay)
+    app.router.add_get("/legal", legal_index)
+    app.router.add_get("/legal/", legal_index)
+    app.router.add_get("/legal/{doc}", legal_doc)
     app.router.add_get("/", health)
     app.router.add_get("/health", health)   # самопинг, чтобы контейнер в облаке не засыпал
     return app

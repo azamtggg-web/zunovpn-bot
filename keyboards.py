@@ -5,15 +5,18 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from config import ADMIN_IDS, CABINET_URL, CURRENCY, DEVICE_ADDON_ID, DEVICE_ADDON_PRICE, LANGS, PLAN_BY_ID, PLANS
 from texts import t
+import legal
 
 # подписи кнопок главного экрана по языкам
 LABELS = {
     "ru": {"buy": "💳 Купить подписку", "connect": "🔁 Подключиться", "devices": "📱 Устройства",
            "invite": "👥 Пригласить", "support": "🎧 Поддержка", "cabinet": "👤 Личный кабинет",
-           "about": "🌳 О сервисе", "lang": "🌐 Язык", "my": "📱 Моя подписка"},
+           "about": "🌳 О сервисе", "lang": "🌐 Язык", "my": "📱 Моя подписка",
+           "offer": "📄 Оферта", "privacy": "🔒 Конфиденциальность"},
     "en": {"buy": "💳 Buy subscription", "connect": "🔁 Connect", "devices": "📱 Devices",
            "invite": "👥 Invite", "support": "🎧 Support", "cabinet": "👤 Dashboard",
-           "about": "🌳 About", "lang": "🌐 Language", "my": "📱 My subscription"},
+           "about": "🌳 About", "lang": "🌐 Language", "my": "📱 My subscription",
+           "offer": "📄 Terms", "privacy": "🔒 Privacy"},
 }
 
 
@@ -44,10 +47,24 @@ def main_inline(lang: str, uid: int | None = None) -> InlineKeyboardMarkup:
         [ib(L["devices"], "devices"), ib(L["invite"], "invite")],
         [ib(L["support"], "support"), *cab],
         [ib(L["about"], "about"), ib(L["lang"], "lang")],
+        [ib(L["offer"], "doc:offer"), ib(L["privacy"], "doc:privacy")],
     ]
     if uid is not None and uid in ADMIN_IDS:
         rows.append([ib("⚙️ Админ-панель" if lang == "ru" else "⚙️ Admin panel", "adm:menu", "danger")])
     return mk(rows)
+
+
+def consent(lang: str) -> InlineKeyboardMarkup:
+    """Экран принятия документов: две ссылки на тексты + кнопка «Принять»."""
+    ok = "✅ Принять и продолжить" if lang == "ru" else "✅ Accept and continue"
+    off = "📄 Оферта" if lang == "ru" else "📄 Terms of Service"
+    priv = "🔒 Политика конфиденциальности" if lang == "ru" else "🔒 Privacy Policy"
+    return mk([[ib(off, "doc:offer"), ib(priv, "doc:privacy")], [ib(ok, "accept", "primary")]])
+
+
+def doc_links(lang: str, doc: str) -> InlineKeyboardMarkup:
+    txt = "🔗 Открыть в браузере / сохранить PDF" if lang == "ru" else "🔗 Open in browser / save as PDF"
+    return mk([[InlineKeyboardButton(text=txt, url=legal.doc_url(doc), style="primary")]])
 
 
 def intro(lang: str) -> InlineKeyboardMarkup:
@@ -69,7 +86,9 @@ def plan_confirm(lang: str, plan_id: str) -> InlineKeyboardMarkup:
     price = DEVICE_ADDON_PRICE if plan_id == DEVICE_ADDON_ID else PLAN_BY_ID[plan_id].price
     pay_txt = f"💳 Оплатить {money(price)}" if lang == "ru" else f"💳 Pay {money(price)}"
     back_txt = "← Назад к тарифам" if lang == "ru" else "← Back to plans"
-    return mk([[ib(pay_txt, f"buy:{plan_id}", "primary")], [ib(back_txt, "plans")]])
+    terms_txt = "📄 Условия оферты" if lang == "ru" else "📄 Terms of Service"
+    return mk([[ib(pay_txt, f"buy:{plan_id}", "primary")],
+               [InlineKeyboardButton(text=terms_txt, url=legal.doc_url("offer"))], [ib(back_txt, "plans")]])
 
 
 def pay_url(lang: str, order_id: int, url: str, amount: int) -> InlineKeyboardMarkup:

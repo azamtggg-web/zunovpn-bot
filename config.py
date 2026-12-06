@@ -114,3 +114,10 @@ PLANS: list[Plan] = [
     Plan("y2", "2 года", 730, 3499, "−42%", "👑"),
 ]
 PLAN_BY_ID = {p.id: p for p in PLANS}
+
+# ── юридические документы (оферта, политика конфиденциальности) ──
+PUBLIC_URL = _env("PUBLIC_URL", "https://zunovpn-bot.onrender.com")   # адрес веб-сервера бота (страницы /legal/*)
+LEGAL_OPERATOR = _env("LEGAL_OPERATOR", BRAND)                        # кто указан оператором в документах (по умолчанию — бренд)
+LEGAL_BOT = _env("LEGAL_BOT", "ZunooVPN_bot").lstrip("@")             # контакт в документах: бот поддержки
+LEGAL_EMAIL = _env("LEGAL_EMAIL")                                      # доп. контакт (необязательно)
+LEGAL_VERSION = _env("LEGAL_VERSION", "1.0")                           # редакция документов: при изменении текста поднять

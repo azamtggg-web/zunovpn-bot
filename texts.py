@@ -146,7 +146,7 @@ T = {
         "ru": ("🔌 <b>Как подключиться</b>\n\n<b>1.</b> Установите приложение:\n  • <b>Android</b> - Hiddify или v2rayNG\n"
                "  • <b>iPhone</b> - Hiddify или Streisand\n  • <b>Windows / macOS</b> - Hiddify, v2rayN или V2Box\n\n"
                "<b>2.</b> Скопируйте ваш ключ (кнопка 📋 рядом с сообщением с ключом) и вставьте в приложение: «+» → <i>Добавить из буфера обмена</i>.\n\n"
-               "<b>3.</b> Нажмите <b>Подключить</b>. Готово - интернет без ограничений.\n\n"
+               "<b>3.</b> Нажмите <b>Подключить</b>. Готово - соединение защищено.\n\n"
                "⚠️ Ключ персональный: не передавайте его другим, иначе он будет сброшен.\n"
                "Если что-то не получается - нажмите «🎧 Поддержка» в меню и напишите нам, поможем с настройкой."),
         "en": ("🔌 <b>How to connect</b>\n\n<b>1.</b> Install the app:\n  • <b>Android</b> — Hiddify or v2rayNG\n"
@@ -164,21 +164,36 @@ T = {
               f"🕒 Hours: {SUPPORT_HOURS}\n\n"
               "💡 For VPN issues, tell us your carrier and the app (e.g. Megafon + Hiddify on iPhone).",
     },
+    "consent": {
+        "ru": ("📄 <b>Документы сервиса</b>\n\n"
+               "Перед началом ознакомьтесь с условиями:\n"
+               "• <b>Публичная оферта</b> — договор на оказание услуг (тарифы, оплата, возврат)\n"
+               "• <b>Политика конфиденциальности</b> — какие данные мы обрабатываем и как их защищаем\n\n"
+               "Нажимая «Принять и продолжить», вы подтверждаете, что вам есть 18 лет, и принимаете условия Оферты и Политики."),
+        "en": ("📄 <b>Service documents</b>\n\n"
+               "Please review the terms before you start:\n"
+               "• <b>Terms of Service (Offer)</b> — the services agreement (plans, payment, refunds)\n"
+               "• <b>Privacy Policy</b> — what data we process and how we protect it\n\n"
+               "By tapping “Accept and continue” you confirm that you are 18 or older and accept the Terms and the Privacy Policy."),
+    },
+    "consent_ok": {"ru": "✅ Условия приняты. Приятного использования!", "en": "✅ Terms accepted. Enjoy!"},
+    "legal_note": {"ru": "📋 Оформляя и оплачивая заказ, вы принимаете условия публичной оферты.",
+                   "en": "📋 By placing and paying for an order you accept the Terms of Service (Offer)."},
     "support_got": {
         "ru": "✅ Сообщение передано в поддержку — ответ придёт сюда же.",
         "en": "✅ Message sent to support — we’ll reply here.",
     },
     "about": {
         "ru": (f"🌴 <b>О сервисе {BRAND}</b>\n\n> ⚡ <b>Высокая скорость</b> и стабильное соединение без ограничений по трафику.\n"
-               f"> 🔒 <b>Современные протоколы</b> - соединение неотличимо от обычного HTTPS.\n"
+               f"> 🔒 <b>Современное шифрование</b> - ваши данные под защитой.\n"
                f"> 📲 Работает на <b>iOS, Android, Windows, macOS</b> и роутерах.\n"
                f"> 🔄 Один ключ - до <b>{DEVICES_DEFAULT} устройств</b> одновременно, можно докупить.\n"
-               f"> 🛟 Поддержка отвечает лично, без ботов-автоответов.\n\n⭐ <b>{BRAND}</b> - включил и пользуешься."),
+               f"> 🛟 Поддержка отвечает лично, без ботов-автоответов.\n> 📄 Работаем по публичной оферте: условия и политика конфиденциальности - в меню.\n\n⭐ <b>{BRAND}</b> - включил и пользуешься."),
         "en": (f"🌴 <b>About {BRAND}</b>\n\n> ⚡ <b>High speed</b> and a stable connection with unlimited traffic.\n"
-               f"> 🔒 <b>Modern protocols</b> — traffic is indistinguishable from regular HTTPS.\n"
+               f"> 🔒 <b>Modern encryption</b> — your data stays protected.\n"
                f"> 📲 Works on <b>iOS, Android, Windows, macOS</b> and routers.\n"
                f"> 🔄 One key — up to <b>{DEVICES_DEFAULT} devices</b> at once, more can be added.\n"
-               f"> 🛟 Real human support, no auto-replies.\n\n⭐ <b>{BRAND}</b> — connect and forget."),
+               f"> 🛟 Real human support, no auto-replies.\n> 📄 We operate under public Terms of Service; documents are in the menu.\n\n⭐ <b>{BRAND}</b> — connect and forget."),
     },
     "devices": {
         "ru": ("📱 <b>Устройства</b>\n\n> 📦 Тариф «{plan}» - включено устройств: <b>{devices}</b>.\n"

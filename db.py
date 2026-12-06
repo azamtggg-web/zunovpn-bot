@@ -71,7 +71,9 @@ def init() -> None:
     with _lock:
         _conn.executescript(DDL)
         # миграции для уже существующей базы
-        for stmt in ("ALTER TABLE users ADD COLUMN lang TEXT NOT NULL DEFAULT 'ru'",):
+        for stmt in ("ALTER TABLE users ADD COLUMN lang TEXT NOT NULL DEFAULT 'ru'",
+                      "ALTER TABLE users ADD COLUMN consent_at TEXT",
+                      "ALTER TABLE users ADD COLUMN doc_version TEXT",):
             try:
                 _conn.execute(stmt)
             except sqlite3.OperationalError:
@@ -113,6 +115,16 @@ def _all(sql: str, *args):
 
 
 # ── пользователи ──
+def get_consent(uid: int):
+    """(consent_at, doc_version) — когда пользователь принял документы и в какой редакции; None, если ещё не принял."""
+    return _one("SELECT consent_at, doc_version FROM users WHERE id=?", uid)
+
+
+def set_consent(uid: int, version: str) -> None:
+    """Зафиксировать принятие оферты/политики (дата первого принятия не перезаписывается, редакция — обновляется)."""
+    _q("UPDATE users SET consent_at=COALESCE(consent_at, ?), doc_version=? WHERE id=?", iso(utcnow()), version, uid)
+
+
 def upsert_user(u, ref_by: int | None = None) -> bool:
     """Возвращает True, если пользователь новый."""
     existed = _one("SELECT 1 FROM users WHERE id=?", u.id) is not None
