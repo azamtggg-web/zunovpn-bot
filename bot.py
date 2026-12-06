@@ -60,6 +60,9 @@ async def on_startup(bot: Bot) -> None:
     if hf_store.enabled():
         asyncio.create_task(hf_store.push_loop())
         log.info("Hugging Face режим: база синхронизируется с %s", hf_store.DATA_REPO)
+    import dashboard
+    if dashboard.enabled():
+        asyncio.create_task(dashboard.sampler_loop())   # метрики VPN-сервера для живой панели
     asyncio.create_task(hf_store.keepalive_loop())
     me = await bot.me()
     log.info("Бот @%s запущен. Админы: %s", me.username, sorted(config.ADMIN_IDS))
