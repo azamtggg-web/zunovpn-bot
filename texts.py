@@ -60,7 +60,7 @@ T = {
     "tier_basic_title": {"ru": "⚡ <b>Базовая подписка</b>", "en": "⚡ <b>Basic subscription</b>"},
     "tier_basic_feat1": {"ru": "♾ Безлимитный трафик", "en": "♾ Unlimited traffic"},
     "tier_basic_feat2": {"ru": "⚠️ Но не более {gb} ГБ в день", "en": "⚠️ But no more than {gb} GB per day"},
-    "tier_basic_feat3": {"ru": "🔁 Лимит сбрасывается в полночь", "en": "🔁 The limit resets at midnight"},
+    "tier_basic_feat3": {"ru": "🔁 Лимит сбрасывается каждые сутки", "en": "🔁 The limit resets every 24 hours"},
     "tier_premium_title": {"ru": "⭐ <b>Premium подписка</b>", "en": "⭐ <b>Premium subscription</b>"},
     "tier_premium_feat1": {"ru": "♾ Безлимит без дневного лимита", "en": "♾ Unlimited, no daily cap"},
     "tier_premium_feat2": {"ru": "🚀 Максимальная скорость на сервере", "en": "🚀 Maximum server speed"},
