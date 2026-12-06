@@ -12,6 +12,7 @@ from aiogram.types import CallbackQuery, ChatMemberUpdated, FSInputFile, Message
 import config
 import db
 import keyboards as kb
+import legal
 import payments
 import screens
 import service
@@ -166,14 +167,60 @@ async def cmd_start(m: Message, bot: Bot):
     if not is_new:
         await remove_reply_kb(bot, m.from_user.id)  # у старых пользователей могла остаться нижняя клавиатура
     # приветствие (GIF-баннер + «Что умеет этот бот?») показывает сам Telegram ДО кнопки «Старт»
-    # (BotFather → Edit Description Picture + описание бота), поэтому после /start сразу главный экран
-    await send_main(bot, m.from_user.id)
+    # (BotFather → Edit Description Picture + описание бота); после /start — принятие документов (один раз
+    # на редакцию), затем главный экран
+    consent = db.get_consent(m.from_user.id)
+    if consent and consent[1] == config.LEGAL_VERSION:
+        await send_main(bot, m.from_user.id)
+    else:
+        await send_consent(bot, m.from_user.id)
     if is_new and ref and db.get_user(ref):
         lang_ref = L(ref)
         await service.safe_send(bot, ref, texts.t(lang_ref, "invite_referrer_notify"))
 
 
 # ── команды ──
+async def send_consent(bot: Bot, uid: int, lang: str | None = None) -> None:
+    """Экран юридических документов: оферта + политика (кнопки) и «Принять и продолжить»."""
+    lang = lang or L(uid)
+    await bot.send_message(uid, texts.t(lang, "consent"), reply_markup=kb.consent(lang), disable_web_page_preview=True)
+
+
+async def send_doc(bot: Bot, uid: int, lang: str, doc: str) -> None:
+    """Текст документа частями в чат; к последней части — кнопка «Открыть в браузере»."""
+    parts = legal.telegram_parts(doc, lang)
+    for i, part in enumerate(parts):
+        await bot.send_message(uid, part, disable_web_page_preview=True,
+                               reply_markup=kb.doc_links(lang, doc) if i == len(parts) - 1 else None)
+
+
+@router.callback_query(F.data == "accept")
+async def cb_accept(cb: CallbackQuery, bot: Bot):
+    uid = cb.from_user.id
+    db.set_consent(uid, config.LEGAL_VERSION)
+    try:
+        await cb.message.edit_reply_markup(reply_markup=None)
+    except Exception:  # noqa: BLE001
+        pass
+    await cb.answer(texts.t(L(uid), "consent_ok"))
+    await send_main(bot, uid)
+
+
+@router.callback_query(F.data.startswith("doc:"))
+async def cb_doc(cb: CallbackQuery, bot: Bot):
+    doc = cb.data.split(":", 1)[1]
+    if doc not in legal.DOCS:
+        return await cb.answer()
+    await cb.answer()
+    await send_doc(bot, cb.from_user.id, L(cb.from_user.id), doc)
+
+
+@router.message(Command("offer", "privacy"))
+async def cmd_docs(m: Message, bot: Bot):
+    doc = "offer" if (m.text or "").startswith("/offer") else "privacy"
+    await send_doc(bot, m.from_user.id, L(m.from_user.id), doc)
+
+
 @router.message(Command("menu", "help"))
 async def cmd_menu(m: Message, bot: Bot):
     if (m.text or "").startswith("/help"):

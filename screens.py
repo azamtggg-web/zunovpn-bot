@@ -113,6 +113,10 @@ def plans_screen(lang: str) -> str:
 
 
 def plan_screen(lang: str, plan_id: str) -> str:
+    return _plan_screen_raw(lang, plan_id) + "\n\n" + t(lang, "legal_note")
+
+
+def _plan_screen_raw(lang: str, plan_id: str) -> str:
     if plan_id == DEVICE_ADDON_ID:
         return (f"📱 <b>{'+1 устройство' if lang == 'ru' else '+1 device'}</b>\n\n"
                 f"💰 Стоимость: <b>{kb.money(DEVICE_ADDON_PRICE)}</b>\n\n" +
