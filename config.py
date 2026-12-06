@@ -179,4 +179,5 @@ LEGAL_BOT = _env("LEGAL_BOT", "ZunooVPN_bot").lstrip("@")             # конт
 LEGAL_EMAIL = _env("LEGAL_EMAIL")                                      # доп. контакт (необязательно)
 LEGAL_VERSION = _env("LEGAL_VERSION", "1.0")                           # редакция документов: при изменении текста поднять
 MENU_LAYOUT = _env("MENU_LAYOUT", "napx")                         # napx (как в референсе) | full (все кнопки в главном меню)
+DASHBOARD_PASSWORD = _env("DASHBOARD_PASSWORD")                 # пароль живой панели /dashboard (пусто = выключена)
 ADMIN_API_SECRET = _env("ADMIN_API_SECRET")                           # секрет для POST /admin/wipe (служебный HTTP-вызов владельца)

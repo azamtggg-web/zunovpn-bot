@@ -9,6 +9,7 @@ from collections import defaultdict, deque
 from aiohttp import web
 from aiogram import Bot
 
+import dashboard
 import db
 import legal
 import payments
@@ -113,6 +114,7 @@ def make_app(bot: Bot) -> web.Application:
     app = web.Application(middlewares=[web_guard])
     app.router.add_post(WEBHOOK_PATH, rollypay)
     app.router.add_post("/admin/orders/delete", admin_order_delete)
+    dashboard.register(app)   # живая панель владельца
     app.router.add_post("/admin/wipe", admin_wipe)
     app.router.add_get("/legal", legal_index)
     app.router.add_get("/legal/", legal_index)
