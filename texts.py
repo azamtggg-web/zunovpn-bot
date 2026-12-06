@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Все клиентские тексты (RU / EN). Формулировки главного экрана и экрана оплаты — по образцу референса."""
-from config import BRAND, DEVICES_DEFAULT, DEVICES_MAX, DEVICE_ADDON_ID, DEVICE_ADDON_PRICE, REFERRAL_BONUS_DAYS, \
+from config import BRAND, DEVICES_DEFAULT, DEVICES_MAX, DEVICE_ADDON_ID, DEVICE_ADDON_PRICE, PLANS, REFERRAL_BONUS_DAYS, \
     SUPPORT_CONTACT, SUPPORT_HOURS
 
 
@@ -50,20 +50,36 @@ T = {
     "intro_feat3": {"ru": "🔑 Один ключ — до {devices} устройств", "en": "🔑 One key — up to {devices} devices"},
     "intro_support": {"ru": "🛟 Поддержка {SUPPORT_HOURS}", "en": "🛟 Support {SUPPORT_HOURS}"},
     # ── оплата ──
-    "plans_title": {"ru": "💳 <b>Оплата</b>", "en": "💳 <b>Payment</b>"},
+    "plans_title": {"ru": "⚡ <b>Покупка подписки {BRAND}</b>", "en": "⚡ <b>Get {BRAND} subscription</b>"},
+    "plans_what": {"ru": "Что вы получаете:", "en": "What you get:"},
+    "plans_feat4": {"ru": "🔐 Шифрование Reality — трафик не отличается от обычного HTTPS.",
+                    "en": "🔐 Reality encryption — traffic looks like ordinary HTTPS."},
+    "plans_choose_level": {"ru": "⬇️ <b>Выберите уровень подписки:</b>", "en": "⬇️ <b>Choose your subscription level:</b>"},
+    "tier_basic_btn": {"ru": "⚡ Базовая", "en": "⚡ Basic"},
+    "tier_premium_btn": {"ru": "⭐ Premium", "en": "⭐ Premium"},
+    "tier_basic_title": {"ru": "⚡ <b>Базовая подписка</b>", "en": "⚡ <b>Basic subscription</b>"},
+    "tier_basic_feat1": {"ru": "♾ Безлимитный трафик", "en": "♾ Unlimited traffic"},
+    "tier_basic_feat2": {"ru": "⚠️ Но не более {gb} ГБ в день", "en": "⚠️ But no more than {gb} GB per day"},
+    "tier_basic_feat3": {"ru": "🔁 Лимит сбрасывается в полночь", "en": "🔁 The limit resets at midnight"},
+    "tier_premium_title": {"ru": "⭐ <b>Premium подписка</b>", "en": "⭐ <b>Premium subscription</b>"},
+    "tier_premium_feat1": {"ru": "♾ Безлимит без дневного лимита", "en": "♾ Unlimited, no daily cap"},
+    "tier_premium_feat2": {"ru": "🚀 Максимальная скорость на сервере", "en": "🚀 Maximum server speed"},
+    "tier_premium_feat3": {"ru": "🎧 YouTube, TikTok, Telegram — без лагов", "en": "🎧 YouTube, TikTok, Telegram — no lag"},
+    "tier_choose": {"ru": "⬇️ <b>Выберите срок подписки:</b>", "en": "⬇️ <b>Choose your subscription period:</b>"},
+    "traffic_limited": {"ru": "безлимит, но ≤ {gb} ГБ в день", "en": "unlimited, but ≤ {gb} GB per day"},
+    "traffic_unlimited": {"ru": "без ограничений", "en": "unlimited"},
     "plans_quote": {"ru": "<b>Безлимитный трафик в каждом пакете. Ты выбираешь только срок и количество устройств.</b>",
                     "en": "<b>Unlimited traffic in every plan. You only choose the period and the number of devices.</b>"},
-    "plans_feat1": {"ru": "📶 Самые быстрые и стабильные локации.", "en": "📶 The fastest and most stable locations."},
-    "plans_feat2": {"ru": "📱 Безлимит по трафику.", "en": "📱 Unlimited traffic."},
-    "plans_feat3": {"ru": "💻 Устройства можно докупать в любой момент.", "en": "💻 Devices can be added at any time."},
-    "plans_choose": {"ru": "Выбери срок подписки ⬇️", "en": "Choose your subscription period ⬇️"},
+    "plans_feat1": {"ru": "🚀 Безлимитный трафик и высокая скорость.", "en": "🚀 Unlimited traffic and high speed."},
+    "plans_feat2": {"ru": "💻 До {DEVICES_DEFAULT} устройств — ключ один на все.", "en": "💻 Up to {DEVICES_DEFAULT} devices — one key for all."},
+    "plans_feat3": {"ru": "🌍 Работает на всех устройствах: телефон, ноутбук, ТВ.", "en": "🌍 Works on every device: phone, laptop, TV."},
     "plan_from": {"ru": "от {price}", "en": "from {price}"},
     "plan_view": {
-        "ru": ("{badge}<b>Тариф «{title}»</b>\n\n⏳ Срок: <b>{days} {dd}</b>\n📱 Устройств: <b>{devices}</b> включено, можно докупить\n"
-               "♾ Трафик: без ограничений{save}\n💰 Стоимость: <b>от {price}</b>\n\n"
+        "ru": ("{badge}<b>{title}</b>\n\n⏳ Срок: <b>{days} {dd}</b>\n📱 Устройств: <b>{devices}</b> включено, можно докупить\n"
+               "♾ Трафик: {traffic}{save}\n💰 Стоимость: <b>{price}</b>\n\n"
                "Нажмите «Оплатить» — откроется страница оплаты (СБП или карта). После оплаты ключ придет сюда автоматически."),
-        "en": ("{badge}<b>Plan «{title}»</b>\n\n⏳ Period: <b>{days} {dd}</b>\n📱 Devices: <b>{devices}</b> included, more can be added\n"
-               "♾ Traffic: unlimited{save}\n💰 Price: <b>from {price}</b>\n\n"
+        "en": ("{badge}<b>{title}</b>\n\n⏳ Period: <b>{days} {dd}</b>\n📱 Devices: <b>{devices}</b> included, more can be added\n"
+               "♾ Traffic: {traffic}{save}\n💰 Price: <b>{price}</b>\n\n"
                "Tap “Pay” to open the payment page (card or bank transfer). Your key will arrive here automatically."),
     },
     "plan_save": {"ru": "\n💰 Экономия {note}", "en": "\n💰 Save {note}"},
@@ -245,6 +261,7 @@ def t(lang: str, key: str, **kw) -> str:
     kw.setdefault("BRAND", BRAND)
     kw.setdefault("SUPPORT_CONTACT", SUPPORT_CONTACT)
     kw.setdefault("SUPPORT_HOURS", SUPPORT_HOURS)
+    kw.setdefault("DEVICES_DEFAULT", DEVICES_DEFAULT)
     return base.format(**kw)
 
 
@@ -267,7 +284,7 @@ ADMIN_HELP = (
     "/broadcast — рассылка всем пользователям\n"
     "/ban &lt;user_id&gt; · /unban &lt;user_id&gt;\n"
     "/cancel — отменить текущее действие\n\n"
-    "Тарифы: " + ", ".join(f"<code>{k}</code>" for k in ("m1", "m3", "m6", "y1", "y2")) +
+    "Тарифы: " + ", ".join(f"<code>{p.id}</code>" for p in PLANS) +
     f", <code>{DEVICE_ADDON_ID}</code> — +1 устройство"
 )
 

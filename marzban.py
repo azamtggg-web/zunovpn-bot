@@ -65,14 +65,15 @@ class Marzban:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=25)) as s:
             return await self._req(s, "GET", f"/api/user/{username}")
 
-    async def create_user(self, username: str, days: int, note: str = "") -> dict:
+    async def create_user(self, username: str, days: int, note: str = "",
+                          data_limit_bytes: int = 0, reset_strategy: str = "no_reset") -> dict:
         expire = int(time.time()) + days * 86400
         payload = {
             "username": username,
             "status": "active",
             "expire": expire,
-            "data_limit": 0,
-            "data_limit_reset_strategy": "no_reset",
+            "data_limit": int(data_limit_bytes),
+            "data_limit_reset_strategy": reset_strategy,
             "note": note,
             "proxies": {"vless": {"flow": "xtls-rprx-vision"}},  # Vision — прячет TLS-in-TLS
             "inbounds": {"vless": [MARZBAN_INBOUND]},
@@ -91,6 +92,15 @@ class Marzban:
         """Продлить/изменить срок пользователя (Marzban сам отключит его по истечении)."""
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=25)) as s:
             return await self._req(s, "PUT", f"/api/user/{username}", json={"expire": int(expire_ts)})
+
+    async def set_limits(self, username: str, data_limit_bytes: int, reset_strategy: str,
+                         activate: bool = False) -> dict | None:
+        """Лимит трафика и период его сброса (day = каждые сутки). activate=True снимает блокировку «limited»."""
+        payload = {"data_limit": int(data_limit_bytes), "data_limit_reset_strategy": reset_strategy}
+        if activate:
+            payload["status"] = "active"
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=25)) as s:
+            return await self._req(s, "PUT", f"/api/user/{username}", json=payload)
 
     async def update_user(self, username: str, data: dict) -> dict | None:
         """Частично обновить пользователя панели (например, {"proxies": {"vless": {"flow": "xtls-rprx-vision"}}})."""

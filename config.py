@@ -119,18 +119,58 @@ class Plan:
     price: int
     note: str = ""
     badge: str = ""
+    tier: str = ""          # "basic" | "premium" — уровень подписки (лимит трафика)
+
+
+@dataclass(frozen=True)
+class Tier:
+    """Уровень подписки: дневной лимит трафика (0 — безлимит) и способ его сброса."""
+    id: str
+    emoji: str
+    data_limit_gb: int
+    reset_strategy: str     # day | no_reset (значения Marzban)
+    tier: str = ""          # "basic" | "premium" — уровень подписки (лимит трафика)
+
+
+@dataclass(frozen=True)
+class Tier:
+    """Уровень подписки: дневной лимит трафика (0 — безлимит) и способ его сброса."""
+    id: str
+    emoji: str
+    data_limit_gb: int
+    reset_strategy: str     # day | no_reset (значения Marzban)
+    tier: str = ""          # "basic" | "premium" — уровень подписки (лимит трафика)
+
+
+@dataclass(frozen=True)
+class Tier:
+    """Уровень подписки: дневной лимит трафика (0 — безлимит) и способ его сброса."""
+    id: str
+    emoji: str
+    data_limit_gb: int
+    reset_strategy: str     # day | no_reset (значения Marzban)
 
 
 # ── Тарифы: меняйте цены/сроки прямо здесь ──
 PLANS: list[Plan] = [
-    Plan("m1", "1 месяц", 30, 299),
-    Plan("m3", "3 месяца", 90, 699, "−22%"),
-    Plan("m6", "6 месяцев", 180, 1299, "−28%"),
-    Plan("y1", "1 год", 365, 2299, "−36%", "💎"),
-    Plan("y2", "2 года", 730, 3499, "−42%", "👑"),
+    Plan("b30", "Базовая · 30 дней", 30, 69, tier="basic"),
+    Plan("b60", "Базовая · 60 дней", 60, 119, tier="basic"),
+    Plan("b90", "Базовая · 90 дней", 90, 149, tier="basic"),
+    Plan("p30", "Premium · 30 дней", 30, 119, badge="⭐", tier="premium"),
+    Plan("p60", "Premium · 60 дней", 60, 209, badge="⭐", tier="premium"),
+    Plan("p90", "Premium · 90 дней", 90, 299, badge="⭐", tier="premium"),
 ]
-PLAN_TITLE_EN = {"m1": "1 month", "m3": "3 months", "m6": "6 months", "y1": "1 year", "y2": "2 years"}  # названия тарифов для EN
+PLAN_TITLE_EN = {"b30": "Basic · 30 days", "b60": "Basic · 60 days", "b90": "Basic · 90 days",
+                 "p30": "Premium · 30 days", "p60": "Premium · 60 days", "p90": "Premium · 90 days"}
 PLAN_BY_ID = {p.id: p for p in PLANS}
+
+# ── Уровни подписки: лимит трафика, который реально выставляется в панели Marzban ──
+TIERS = {
+    "basic": Tier("basic", "⚡", 40, "day"),        # 40 ГБ в сутки, сброс в полночь
+    "premium": Tier("premium", "⭐", 0, "no_reset"),  # без ограничений
+}
+TIER_BY_PLAN = {p.id: TIERS[p.tier] for p in PLANS if p.tier}
+GB = 1024 ** 3
 
 # ── юридические документы (оферта, политика конфиденциальности) ──
 PUBLIC_URL = _env("PUBLIC_URL", "https://zunovpn-bot.onrender.com")   # адрес веб-сервера бота (страницы /legal/*)

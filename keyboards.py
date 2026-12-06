@@ -4,8 +4,8 @@
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 import config
-from config import ADMIN_IDS, CABINET_URL, CURRENCY, DEVICE_ADDON_ID, DEVICE_ADDON_PRICE, LANGS, PLAN_BY_ID, PLAN_TITLE_EN, PLANS
-from texts import t
+from config import ADMIN_IDS, CABINET_URL, CURRENCY, DEVICE_ADDON_ID, DEVICE_ADDON_PRICE, LANGS, PLAN_BY_ID, PLAN_TITLE_EN, PLANS, TIER_BY_PLAN
+from texts import days_word, t
 import legal
 
 # подписи кнопок главного экрана по языкам
@@ -97,12 +97,19 @@ def intro(lang: str) -> InlineKeyboardMarkup:
 
 
 def plans(lang: str) -> InlineKeyboardMarkup:
-    rows = []
-    for p in PLANS:
-        title = p.title if lang == "ru" else PLAN_TITLE_EN.get(p.id, p.title)
-        label = f"{p.badge + ' ' if p.badge else ''}{title} · {t(lang, 'plan_from', price=money(p.price))}"
-        rows.append([ib(label, f"plan:{p.id}")])
-    rows.append(back(lang))
+    """Шаг 1: выбор уровня подписки."""
+    return mk([
+        [ib(t(lang, "tier_basic_btn"), "tier:basic")],
+        [ib(t(lang, "tier_premium_btn"), "tier:premium", "primary")],
+        back(lang),
+    ])
+
+
+def tier_durations(lang: str, tier_id: str) -> InlineKeyboardMarkup:
+    """Шаг 2: выбор срока для выбранного уровня."""
+    rows = [[ib(f"{p.days} {days_word(lang, p.days)} — {money(p.price)}", f"plan:{p.id}")]
+            for p in PLANS if p.tier == tier_id]
+    rows.append([ib("← Назад" if lang == "ru" else "← Back", "plans", "danger")])
     return mk(rows)
 
 
@@ -112,8 +119,9 @@ def plan_confirm(lang: str, plan_id: str) -> InlineKeyboardMarkup:
     pay_txt = f"💳 Оплатить {money(price)}" if lang == "ru" else f"💳 Pay {money(price)}"
     back_txt = "← Назад к тарифам" if lang == "ru" else "← Back to plans"
     terms_txt = "📄 Условия оферты" if lang == "ru" else "📄 Terms of Service"
+    back_data = "plans" if plan_id == DEVICE_ADDON_ID else f"tier:{TIER_BY_PLAN[plan_id].id}"
     return mk([[ib(pay_txt, f"buy:{plan_id}", "primary")],
-               [InlineKeyboardButton(text=terms_txt, url=legal.doc_url("offer"))], [ib(back_txt, "plans")]])
+               [InlineKeyboardButton(text=terms_txt, url=legal.doc_url("offer"))], [ib(back_txt, back_data)]])
 
 
 def pay_url(lang: str, order_id: int, url: str, amount: int) -> InlineKeyboardMarkup:

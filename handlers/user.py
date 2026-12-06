@@ -18,7 +18,7 @@ import screens
 import service
 import texts
 from config import BRAND, CABINET_URL, DEVICES_MAX, DEVICE_ADDON_ID, DEVICE_ADDON_PRICE, LANGS, PLAN_BY_ID, \
-    ROLLY_ENABLED
+    ROLLY_ENABLED, TIERS
 
 log = logging.getLogger("user")
 router = Router(name="user")
@@ -304,6 +304,15 @@ async def cb_menu(cb: CallbackQuery, bot: Bot):
 @router.callback_query(F.data == "plans")
 async def cb_plans(cb: CallbackQuery):
     await edit(cb, screens.plans_screen(L(cb.from_user.id)), kb.plans(L(cb.from_user.id)))
+
+
+@router.callback_query(F.data.startswith("tier:"))
+async def cb_tier(cb: CallbackQuery):
+    tid = cb.data.split(":", 1)[1]
+    if tid not in TIERS:
+        return await cb.answer("Недоступно", show_alert=True)
+    lang = L(cb.from_user.id)
+    await edit(cb, screens.tier_screen(lang, tid), kb.tier_durations(lang, tid))
 
 
 @router.callback_query(F.data.startswith("plan:"))

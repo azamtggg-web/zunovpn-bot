@@ -11,7 +11,7 @@ import keyboards as kb
 import marzban
 import screens
 import texts
-from config import ADMIN_IDS, DEVICES_DEFAULT, DEVICES_MAX, DEVICE_ADDON_ID, PLAN_BY_ID, REFERRAL_BONUS_DAYS
+from config import ADMIN_IDS, DEVICES_DEFAULT, DEVICES_MAX, DEVICE_ADDON_ID, GB, PLAN_BY_ID, PLANS, REFERRAL_BONUS_DAYS, TIER_BY_PLAN
 
 log = logging.getLogger("service")
 
@@ -119,7 +119,10 @@ async def deliver_key(bot: Bot, uid: int, lang: str, sub) -> None:
 async def issue_key(bot: Bot, *, uid: int, plan_id: str, order_id: int | None,
                     key_text: str | None, key_file_id: str | None, admin_id: int) -> None:
     """Записывает/продлевает подписку, отправляет ключ клиенту, закрывает заказ, начисляет реферальный бонус."""
-    plan = PLAN_BY_ID[plan_id]
+    plan = PLAN_BY_ID.get(plan_id)
+    if plan is None:      # заказ на старый (удалённый) тариф — выдаём базовый на 30 дней
+        plan = PLANS[0]
+        log.warning("issue_key: неизвестный план %r, выдан %s", plan_id, plan.id)
     lang = db.get_lang(uid)
     sub = db.create_or_extend_sub(uid, plan.id, plan.days, DEVICES_DEFAULT, order_id, key_text, key_file_id)
     if order_id:
@@ -135,10 +138,14 @@ async def _panel_provision(uid: int, sub):
     m = marzban.client()
     username = marzban.username_for(uid)
     expire_ts = int(db.parse(sub["expires_at"]).timestamp())
+    tier = TIER_BY_PLAN.get(sub["plan_id"])
+    limit_bytes = tier.data_limit_gb * GB if tier and tier.data_limit_gb else 0
+    reset = tier.reset_strategy if tier else "no_reset"
     muser = await m.get_user(username)
     if muser is None:
         days = max(1, screens.days_left(sub["expires_at"]))
-        muser = await m.create_user(username, days, note=f"tg:{uid}")
+        muser = await m.create_user(username, days, note=f"tg:{uid}",
+                                    data_limit_bytes=limit_bytes, reset_strategy=reset)
         url = muser.get("subscription_url") or ""
         if not url:
             raise RuntimeError("панель не вернула ссылку подписки")
@@ -147,6 +154,9 @@ async def _panel_provision(uid: int, sub):
     elif not sub["key_text"]:
         db.set_sub_key(uid, muser.get("subscription_url") or "")
         sub = db.get_active_sub(uid)
+    if int(muser.get("data_limit") or 0) != limit_bytes or muser.get("data_limit_reset_strategy") != reset:
+        # тариф изменился (Базовая ↔ Premium) — переносим лимит в панель и снимаем блокировку
+        await m.set_limits(username, limit_bytes, reset, activate=(muser.get("status") == "limited"))
     await m.set_expire(username, expire_ts)   # срок в панели = сроку подписки в боте (с учётом продлений)
     return sub
 

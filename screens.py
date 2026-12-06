@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 import db
 import keyboards as kb
 from config import BRAND, CABINET_URL, DEVICES_DEFAULT, DEVICES_MAX, DEVICE_ADDON_PRICE, DEVICE_ADDON_ID, \
-    PLAN_TITLE_EN, DISPLAY_TZ, PLAN_BY_ID, REFERRAL_BONUS_DAYS
+    PLAN_TITLE_EN, DISPLAY_TZ, PLAN_BY_ID, REFERRAL_BONUS_DAYS, TIERS, TIER_BY_PLAN
 from texts import days_word, devices_word, t
 
 _TZ = ZoneInfo(DISPLAY_TZ)
@@ -104,14 +104,30 @@ def key_message(uid: int) -> str | None:
 
 
 def plans_screen(lang: str) -> str:
+    """Шаг 1: «Покупка подписки» — что получаете + выбор уровня."""
     return "\n".join([
         t(lang, "plans_title"), "",
-        "> " + t(lang, "plans_quote"),
+        t(lang, "plans_what"), "",
         t(lang, "plans_feat1"),
-        t(lang, "plans_feat2"),
+        t(lang, "plans_feat2", DEVICES_DEFAULT=DEVICES_DEFAULT),
         t(lang, "plans_feat3"),
+        t(lang, "plans_feat4"),
         "",
-        t(lang, "plans_choose"),
+        t(lang, "plans_choose_level"),
+    ])
+
+
+def tier_screen(lang: str, tier_id: str) -> str:
+    """Шаг 2: описание уровня + выбор срока."""
+    k = "tier_basic" if tier_id == "basic" else "tier_premium"
+    gb = TIERS["basic" if tier_id == "basic" else "premium"].data_limit_gb
+    return "\n".join([
+        t(lang, f"{k}_title"), "",
+        t(lang, f"{k}_feat1"),
+        t(lang, f"{k}_feat2", gb=gb),
+        t(lang, f"{k}_feat3"),
+        "",
+        t(lang, "tier_choose"),
     ])
 
 
@@ -129,8 +145,11 @@ def _plan_screen_raw(lang: str, plan_id: str) -> str:
                  else "Tap “Pay” to open the payment page."))
     p = PLAN_BY_ID[plan_id]
     save = t(lang, "plan_save", note=p.note) if p.note else ""
+    tier = TIER_BY_PLAN.get(plan_id)
+    traffic = t(lang, "traffic_limited", gb=tier.data_limit_gb) if tier and tier.data_limit_gb \
+        else t(lang, "traffic_unlimited")
     return t(lang, "plan_view", badge=f"{p.badge} " if p.badge else "", title=plan_title(plan_id, lang), days=p.days,
-             dd=days_word(lang, p.days), devices=DEVICES_DEFAULT, save=save, price=kb.money(p.price))
+             dd=days_word(lang, p.days), devices=DEVICES_DEFAULT, traffic=traffic, save=save, price=kb.money(p.price))
 
 
 def pay_url_screen(lang: str, order) -> str:
