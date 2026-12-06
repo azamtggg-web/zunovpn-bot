@@ -178,3 +178,25 @@ def schedule(coro) -> None:
         asyncio.get_running_loop().create_task(coro)
     except RuntimeError:
         asyncio.run(coro)
+
+
+async def wipe_all_keys(order_statuses: tuple = ("issued", "rejected")) -> dict:
+    """Сбросить все выданные ключи (тестовые): удалить пользователей в панели Marzban для каждой подписки,
+    затем удалить подписки и закрытые заказы в базе. Пользователи бота остаются."""
+    removed_panel = 0
+    errors = 0
+    if marzban.enabled():
+        import db as _db
+        for row in _db.all_subs_users():
+            name = marzban.username_for(row["user_id"])
+            try:
+                if await marzban.client().get_user(name):
+                    await marzban.client().remove_user(name)
+                    removed_panel += 1
+            except Exception as e:  # noqa: BLE001
+                errors += 1
+                log.warning("wipe: панель, %s: %s", name, e)
+    res = db.wipe_subs_and_orders(order_statuses)
+    res.update({"panel_users_removed": removed_panel, "panel_errors": errors})
+    log.warning("WIPE: удалено подписок %s, заказов %s, пользователей панели %s", res["subs"], res["orders"], removed_panel)
+    return res

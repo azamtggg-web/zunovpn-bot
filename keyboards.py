@@ -138,6 +138,10 @@ def support_reply(uid: int) -> InlineKeyboardMarkup:
     return mk([[ib("✉️ Ответить", f"sup:{uid}", "primary")]])
 
 
+def wipe_confirm() -> InlineKeyboardMarkup:
+    return mk([[ib("🧹 Да, удалить всё", "adm:wipe:yes", "danger"), ib("Отмена", "adm:wipe:no")]])
+
+
 def admin_menu() -> InlineKeyboardMarkup:
     return mk([[ib("🛒 Заказы в работе", "adm:orders", "primary")],
                [ib("📊 Статистика", "adm:stats"), ib("👥 Пользователи", "adm:users")],

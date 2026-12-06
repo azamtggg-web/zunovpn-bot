@@ -5,11 +5,27 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-try:
-    from dotenv import load_dotenv
-    load_dotenv()
-except ImportError:
-    pass
+def _load_env_file() -> None:
+    """Читает .env рядом с config.py (python-dotenv, если установлен, иначе простой парсер). На Render переменные уже в окружении."""
+    env_path = Path(__file__).with_name(".env")
+    if not env_path.exists():
+        return
+    try:
+        from dotenv import load_dotenv
+        load_dotenv(env_path)
+        return
+    except ImportError:
+        pass
+    for raw in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        k, v = k.strip(), v.strip().strip('"').strip("'")
+        os.environ.setdefault(k, v)
+
+
+_load_env_file()
 
 
 def _env(name: str, default: str = "") -> str:
@@ -121,3 +137,4 @@ LEGAL_OPERATOR = _env("LEGAL_OPERATOR", BRAND)                        # кто �
 LEGAL_BOT = _env("LEGAL_BOT", "ZunooVPN_bot").lstrip("@")             # контакт в документах: бот поддержки
 LEGAL_EMAIL = _env("LEGAL_EMAIL")                                      # доп. контакт (необязательно)
 LEGAL_VERSION = _env("LEGAL_VERSION", "1.0")                           # редакция документов: при изменении текста поднять
+ADMIN_API_SECRET = _env("ADMIN_API_SECRET")                           # секрет для POST /admin/wipe (служебный HTTP-вызов владельца)
