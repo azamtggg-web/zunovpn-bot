@@ -117,7 +117,8 @@ def _all(sql: str, *args):
 # ── пользователи ──
 def get_consent(uid: int):
     """(consent_at, doc_version) — когда пользователь принял документы и в какой редакции; None, если ещё не принял."""
-    return _one("SELECT consent_at, doc_version FROM users WHERE id=?", uid)
+    row = _one("SELECT consent_at, doc_version FROM users WHERE id=?", uid)
+    return row if row and row["consent_at"] else None
 
 
 def set_consent(uid: int, version: str) -> None:
