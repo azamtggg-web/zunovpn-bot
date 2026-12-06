@@ -129,6 +129,7 @@ PLANS: list[Plan] = [
     Plan("y1", "1 год", 365, 2299, "−36%", "💎"),
     Plan("y2", "2 года", 730, 3499, "−42%", "👑"),
 ]
+PLAN_TITLE_EN = {"m1": "1 month", "m3": "3 months", "m6": "6 months", "y1": "1 year", "y2": "2 years"}  # названия тарифов для EN
 PLAN_BY_ID = {p.id: p for p in PLANS}
 
 # ── юридические документы (оферта, политика конфиденциальности) ──
@@ -137,5 +138,5 @@ LEGAL_OPERATOR = _env("LEGAL_OPERATOR", BRAND)                        # кто �
 LEGAL_BOT = _env("LEGAL_BOT", "ZunooVPN_bot").lstrip("@")             # контакт в документах: бот поддержки
 LEGAL_EMAIL = _env("LEGAL_EMAIL")                                      # доп. контакт (необязательно)
 LEGAL_VERSION = _env("LEGAL_VERSION", "1.0")                           # редакция документов: при изменении текста поднять
-MENU_LAYOUT = _env("MENU_LAYOUT", "compact")                      # compact (2×2 + «Ещё») | full (все кнопки в главном меню)
+MENU_LAYOUT = _env("MENU_LAYOUT", "napx")                         # napx (как в референсе) | full (все кнопки в главном меню)
 ADMIN_API_SECRET = _env("ADMIN_API_SECRET")                           # секрет для POST /admin/wipe (служебный HTTP-вызов владельца)

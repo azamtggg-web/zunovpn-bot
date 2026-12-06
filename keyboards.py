@@ -4,20 +4,20 @@
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 import config
-from config import ADMIN_IDS, CABINET_URL, CURRENCY, DEVICE_ADDON_ID, DEVICE_ADDON_PRICE, LANGS, PLAN_BY_ID, PLANS
+from config import ADMIN_IDS, CABINET_URL, CURRENCY, DEVICE_ADDON_ID, DEVICE_ADDON_PRICE, LANGS, PLAN_BY_ID, PLAN_TITLE_EN, PLANS
 from texts import t
 import legal
 
 # подписи кнопок главного экрана по языкам
 LABELS = {
-    "ru": {"buy": "💳 Купить подписку", "connect": "🔁 Подключиться", "devices": "📱 Устройства",
+    "ru": {"buy": "💳 Купить подписку", "connect": "🔁 Подключиться", "devices": "💻 Устройства",
            "invite": "👥 Пригласить", "support": "🎧 Поддержка", "cabinet": "👤 Личный кабинет",
            "about": "🌳 О сервисе", "lang": "🌐 Язык", "my": "📱 Моя подписка",
-           "offer": "📄 Оферта", "privacy": "🔒 Конфиденциальность", "more": "ℹ️ Ещё", "plans_short": "💳 Тарифы"},
-    "en": {"buy": "💳 Buy subscription", "connect": "🔁 Connect", "devices": "📱 Devices",
+           "offer": "📄 Оферта", "privacy": "🔒 Конфиденциальность"},
+    "en": {"buy": "💳 Buy subscription", "connect": "🔁 Connect", "devices": "💻 Devices",
            "invite": "👥 Invite", "support": "🎧 Support", "cabinet": "👤 Dashboard",
            "about": "🌳 About", "lang": "🌐 Language", "my": "📱 My subscription",
-           "offer": "📄 Terms", "privacy": "🔒 Privacy", "more": "ℹ️ More", "plans_short": "💳 Plans"},
+           "offer": "📄 Terms", "privacy": "🔒 Privacy"},
 }
 
 
@@ -38,28 +38,26 @@ def back(lang: str, cb: str = "menu") -> list[InlineKeyboardButton]:
 
 
 def main_inline(lang: str, uid: int | None = None) -> InlineKeyboardMarkup:
-    """Главное меню: компактное (2×2 + «Ещё») или полное — зависит от MENU_LAYOUT."""
+    """Главное меню как в референсе: широкая «Купить подписку» + сетка 2×2 (Устройства/Пригласить,
+    Поддержка/Подключиться, О сервисе/Язык). Документы — внутри «О сервисе». MENU_LAYOUT=full — прежний вариант."""
     if config.MENU_LAYOUT == "full":
         return main_inline_full(lang, uid)
     L = LABELS[lang]
     rows = [
-        [ib(L["plans_short"], "plans", "primary"), ib(L["connect"], "help", "success")],
-        [ib(L["support"], "support"), ib(L["more"], "more")],
+        [ib(L["buy"], "plans", "primary")],
+        [ib(L["devices"], "devices"), ib(L["invite"], "invite")],
+        [ib(L["support"], "support"), ib(L["connect"], "help")],
+        [ib(L["about"], "about"), ib(L["lang"], "lang")],
     ]
     if uid is not None and uid in ADMIN_IDS:
         rows.append([ib("⚙️ Админ-панель" if lang == "ru" else "⚙️ Admin panel", "adm:menu", "danger")])
     return mk(rows)
 
 
-def more(lang: str) -> InlineKeyboardMarkup:
-    """Экран «Ещё»: подсказка, устройства, приглашение, о сервисе, документы, язык."""
+def about(lang: str) -> InlineKeyboardMarkup:
+    """Кнопки под «О сервисе»: документы."""
     L = LABELS[lang]
-    return mk([
-        [ib(L["my"], "my"), ib(L["invite"], "invite")],
-        [ib(L["about"], "about"), ib(L["lang"], "lang")],
-        [ib(L["offer"], "doc:offer"), ib(L["privacy"], "doc:privacy")],
-        back(lang),
-    ])
+    return mk([[ib(L["offer"], "doc:offer"), ib(L["privacy"], "doc:privacy")], back(lang)])
 
 
 def main_inline_full(lang: str, uid: int | None = None) -> InlineKeyboardMarkup:
@@ -101,7 +99,8 @@ def intro(lang: str) -> InlineKeyboardMarkup:
 def plans(lang: str) -> InlineKeyboardMarkup:
     rows = []
     for p in PLANS:
-        label = f"{p.badge + ' ' if p.badge else ''}{p.title} · {t(lang, 'plan_from', price=money(p.price))}"
+        title = p.title if lang == "ru" else PLAN_TITLE_EN.get(p.id, p.title)
+        label = f"{p.badge + ' ' if p.badge else ''}{title} · {t(lang, 'plan_from', price=money(p.price))}"
         rows.append([ib(label, f"plan:{p.id}")])
     rows.append(back(lang))
     return mk(rows)

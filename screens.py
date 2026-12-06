@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 import db
 import keyboards as kb
 from config import BRAND, CABINET_URL, DEVICES_DEFAULT, DEVICES_MAX, DEVICE_ADDON_PRICE, DEVICE_ADDON_ID, \
-    DISPLAY_TZ, PLAN_BY_ID, REFERRAL_BONUS_DAYS
+    PLAN_TITLE_EN, DISPLAY_TZ, PLAN_BY_ID, REFERRAL_BONUS_DAYS
 from texts import days_word, devices_word, t
 
 _TZ = ZoneInfo(DISPLAY_TZ)
@@ -34,7 +34,7 @@ def user_tag(user_row) -> str:
 def plan_title(plan_id: str, lang: str) -> str:
     p = PLAN_BY_ID.get(plan_id)
     if p:
-        return p.title
+        return PLAN_TITLE_EN.get(p.id, p.title) if lang != "ru" else p.title
     if plan_id == DEVICE_ADDON_ID:
         return "+1 устройство" if lang == "ru" else "+1 device"
     return plan_id
@@ -45,17 +45,19 @@ def quote(lines: list[str]) -> str:
 
 
 def main_screen(uid: int, lang: str) -> str:
-    """Главный экран: карточка статуса (как в референсе). Ключ отправляется отдельным сообщением — см. key_message()."""
+    """Главный экран в стиле референса: заголовок, блок «Статус», блок строк с эмодзи (ID, тариф, срок,
+    подсказка, кабинет, бренд) — оба как Telegram-цитаты; ключ — под карточкой, если подписка активна."""
     sub = db.get_active_sub(uid)
     cabinet = ""
     if CABINET_URL:
         host = urlparse(CABINET_URL).netloc or CABINET_URL
         cabinet = t(lang, "cabinet_line", url=CABINET_URL, host=host)
+    uid_line = t(lang, "id_line", uid=uid)
     if sub:
         left = days_left(sub["expires_at"])
-        lines = [
-            t(lang, "status_active"),
-            t(lang, "id_line", uid=uid),
+        status = t(lang, "status_active")
+        info = [
+            uid_line,
             t(lang, "plan_line", plan=plan_title(sub["plan_id"], lang), devices=sub["devices"],
               dw=devices_word(lang, sub["devices"])),
             t(lang, "expiry_line", expires=fmt_date(sub["expires_at"]), days=left, dd=days_word(lang, left)),
@@ -63,20 +65,21 @@ def main_screen(uid: int, lang: str) -> str:
             cabinet,
             t(lang, "star"),
         ]
-        if sub["key_text"]:
-            # ключ — прямо в карточке (как в референсе): Telegram даёт кнопку «копировать» на блоке <code>
-            lines += ["", t(lang, "key_header"), f"<code>{escape(sub['key_text'])}</code>"]
-        return t(lang, "header") + "\n\n" + "\n".join(lines)
-
-    lines = [
-        t(lang, "status_none"),
-        t(lang, "id_line", uid=uid),
-        t(lang, "note_none"),
-        t(lang, "support_line"),
-        cabinet,
-        t(lang, "star"),
-    ]
-    return t(lang, "header") + "\n\n" + "\n".join(lines) + "\n\n" + t(lang, "no_sub_hint")
+    else:
+        last = db.get_latest_sub(uid)
+        if last:
+            status = t(lang, "status_expired")
+            info = [uid_line, t(lang, "expired_line", expires=fmt_date(last["expires_at"])), t(lang, "note_expired"),
+                    cabinet, t(lang, "star")]
+        else:
+            status = t(lang, "status_none")
+            info = [uid_line, t(lang, "note_none"), t(lang, "hint_none"), cabinet, t(lang, "star")]
+    card = (t(lang, "header") + "\n\n"
+            + f"<blockquote expandable>{status}</blockquote>\n"
+            + "<blockquote expandable>" + "\n".join(x for x in info if x) + "</blockquote>")
+    if sub and sub["key_text"]:
+        card += "\n\n" + t(lang, "key_header") + f"\n<code>{escape(sub['key_text'])}</code>"
+    return card
 
 
 def intro_screen(lang: str, bot_username: str) -> str:
@@ -126,7 +129,7 @@ def _plan_screen_raw(lang: str, plan_id: str) -> str:
                  else "Tap “Pay” to open the payment page."))
     p = PLAN_BY_ID[plan_id]
     save = t(lang, "plan_save", note=p.note) if p.note else ""
-    return t(lang, "plan_view", badge=f"{p.badge} " if p.badge else "", title=p.title, days=p.days,
+    return t(lang, "plan_view", badge=f"{p.badge} " if p.badge else "", title=plan_title(plan_id, lang), days=p.days,
              dd=days_word(lang, p.days), devices=DEVICES_DEFAULT, save=save, price=kb.money(p.price))
 
 

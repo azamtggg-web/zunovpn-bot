@@ -237,7 +237,8 @@ async def cmd_sections(m: Message, bot: Bot):
     elif cmd == "support":
         await bot.send_message(uid, texts.t(lang, "support"), disable_web_page_preview=True)
     elif cmd == "about":
-        await bot.send_message(uid, texts.t(lang, "about"), disable_web_page_preview=True)
+        await bot.send_message(uid, texts.t(lang, "about"), reply_markup=kb.about(lang),
+                               disable_web_page_preview=True)
     elif cmd == "devices":
         await show_devices(bot, uid, lang)
     elif cmd == "lang":
@@ -298,12 +299,6 @@ async def cb_menu(cb: CallbackQuery, bot: Bot):
     lang = L(cb.from_user.id)
     # редактируем текущее сообщение до карточки статуса (ключ — внутри карточки) с кнопками
     await edit(cb, screens.main_screen(cb.from_user.id, lang), kb.main_inline(lang, cb.from_user.id))
-
-
-@router.callback_query(F.data == "more")
-async def cb_more(cb: CallbackQuery, bot: Bot):
-    lang = L(cb.from_user.id)
-    await edit(cb, texts.t(lang, "more_screen"), kb.more(lang))
 
 
 @router.callback_query(F.data == "plans")
@@ -436,7 +431,9 @@ async def cb_support(cb: CallbackQuery, bot: Bot):
 @router.callback_query(F.data == "about")
 async def cb_about(cb: CallbackQuery, bot: Bot):
     await cb.answer()
-    await bot.send_message(cb.from_user.id, texts.t(L(cb.from_user.id), "about"), disable_web_page_preview=True)
+    lang = L(cb.from_user.id)
+    await bot.send_message(cb.from_user.id, texts.t(lang, "about"), reply_markup=kb.about(lang),
+                           disable_web_page_preview=True)
 
 
 @router.callback_query(F.data.in_(("cabinet", "my")))

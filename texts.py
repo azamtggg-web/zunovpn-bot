@@ -25,22 +25,22 @@ def devices_word(lang: str, n: int) -> str:
 T = {
     # ── главный экран ──
     "header": {"ru": "🌐 <b>{BRAND}</b>", "en": "🌐 <b>{BRAND}</b>"},
-    "status_active": {"ru": "🛡 Статус: ✅ <b>Подписка активна!</b>", "en": "🛡 Status: ✅ <b>Subscription active!</b>"},
-    "status_none": {"ru": "🛡 Статус: ⛔ <b>Нет активной подписки</b>", "en": "🛡 Status: ⛔ <b>No active subscription</b>"},
-    "id_line": {"ru": "🆔 ID: <code>{uid}</code> 🔒", "en": "🆔 ID: <code>{uid}</code> 🔒"},
-    "plan_line": {"ru": "📦 Тариф «{plan}» - {devices} {dw} / безлимит.",
-                  "en": "📦 Plan «{plan}» - {devices} {dw} / unlimited traffic."},
-    "expiry_line": {"ru": "📅 До <b>{expires}</b> - осталось {days} {dd}.",
-                    "en": "📅 Until <b>{expires}</b> - {days} {dd} left."},
-    "note_active": {"ru": "<i>*При продлении - срок прибавляется к текущему!</i>",
-                    "en": "<i>*Renewal adds to your remaining time!</i>"},
-    "note_none": {"ru": f"<i>*Безлимитный трафик, до {DEVICES_DEFAULT} устройств, стабильная скорость.</i>",
-                  "en": f"<i>*Unlimited traffic, up to {DEVICES_DEFAULT} devices, stable speed.</i>"},
+    "status_active": {"ru": "⚠️ Статус: ✅ <b>Подписка активна</b>", "en": "⚠️ Status: ✅ <b>Subscription active</b>"},
+    "status_none": {"ru": "⚠️ Статус: ⛔ <b>Нет подписки</b>", "en": "⚠️ Status: ⛔ <b>No subscription</b>"},
+    "status_expired": {"ru": "⚠️ Статус: ❌ <b>Подписка истекла</b>", "en": "⚠️ Status: ❌ <b>Subscription expired</b>"},
+    "expired_line": {"ru": "✨ Подписка истекла · {expires}", "en": "✨ Subscription expired · {expires}"},
+    "note_expired": {"ru": "💳 Продли — доступ вернётся сразу", "en": "💳 Renew — access is restored instantly"},
+    "hint_none": {"ru": "💳 Выбери тариф — ключ появится сразу", "en": "💳 Pick a plan — your key appears instantly"},
+    "id_line": {"ru": '🆔 ID: <a href="tg://user?id={uid}">{uid}</a>', "en": '🆔 ID: <a href="tg://user?id={uid}">{uid}</a>'},
+    "plan_line": {"ru": "✨ Тариф «{plan}» · {devices} {dw}", "en": "✨ {plan} plan · {devices} {dw}"},
+    "expiry_line": {"ru": "📅 До <b>{expires}</b> · осталось {days} {dd}", "en": "📅 Until <b>{expires}</b> · {days} {dd} left"},
+    "note_active": {"ru": "🔁 Продли заранее — доступ не прервётся", "en": "🔁 Renew in advance — no interruption"},
+    "note_none": {"ru": f"✨ Безлимитный трафик · до {DEVICES_DEFAULT} устройств · высокая скорость", "en": f"✨ Unlimited traffic · up to {DEVICES_DEFAULT} devices · high speed"},
     "support_line": {"ru": "🛟 Поддержка {SUPPORT_HOURS}", "en": "🛟 Support {SUPPORT_HOURS}"},
     "cabinet_line": {"ru": "🌐 Личный кабинет: <a href=\"{url}\">{host}</a> ↗",
                      "en": "🌐 Dashboard: <a href=\"{url}\">{host}</a> ↗"},
     "star": {"ru": "⭐ {BRAND}", "en": "⭐ {BRAND}"},
-    "key_header": {"ru": "ВАШ КЛЮЧ ↓", "en": "YOUR KEY ↓"},
+    "key_header": {"ru": "🔑 ВАШ КЛЮЧ ↓", "en": "🔑 YOUR KEY ↓"},
     "no_sub_hint": {"ru": "👉 Чтобы получить ключ, нажмите <b>«💳 Купить подписку»</b> ниже — это займет минуту:",
                      "en": "👉 To get your key, tap <b>“💳 Buy subscription”</b> below — it takes a minute:"},
     "intro_title": {"ru": "<b>Что умеет этот бот?</b>", "en": "<b>What can this bot do?</b>"},
@@ -164,10 +164,6 @@ T = {
               f"🕒 Hours: {SUPPORT_HOURS}\n\n"
               "💡 For VPN issues, tell us your carrier and the app (e.g. Megafon + Hiddify on iPhone).",
     },
-    "more_screen": {
-        "ru": "ℹ️ <b>Разделы</b>\n\n📱 Подписка и ключ · 📱 Устройства · 👥 Пригласить друга · 🌳 О сервисе · 📄 Документы · 🌐 Язык",
-        "en": "ℹ️ <b>Sections</b>\n\n📱 Subscription & key · 📱 Devices · 👥 Invite a friend · 🌳 About · 📄 Documents · 🌐 Language",
-    },
     "consent": {
         "ru": ("📄 <b>Документы сервиса</b>\n\n"
                "Перед началом ознакомьтесь с условиями:\n"
@@ -192,12 +188,12 @@ T = {
                f"> 🔒 <b>Современное шифрование</b> - ваши данные под защитой.\n"
                f"> 📲 Работает на <b>iOS, Android, Windows, macOS</b> и роутерах.\n"
                f"> 🔄 Один ключ - до <b>{DEVICES_DEFAULT} устройств</b> одновременно, можно докупить.\n"
-               f"> 🛟 Поддержка отвечает лично, без ботов-автоответов.\n> 📄 Работаем по публичной оферте: условия и политика конфиденциальности - в меню.\n\n⭐ <b>{BRAND}</b> - включил и пользуешься."),
+               f"> 🛟 Поддержка отвечает лично, без ботов-автоответов.\n> 📄 Работаем по публичной оферте: условия и политика конфиденциальности — кнопки под этим текстом.\n\n⭐ <b>{BRAND}</b> - включил и пользуешься."),
         "en": (f"🌴 <b>About {BRAND}</b>\n\n> ⚡ <b>High speed</b> and a stable connection with unlimited traffic.\n"
                f"> 🔒 <b>Modern encryption</b> — your data stays protected.\n"
                f"> 📲 Works on <b>iOS, Android, Windows, macOS</b> and routers.\n"
                f"> 🔄 One key — up to <b>{DEVICES_DEFAULT} devices</b> at once, more can be added.\n"
-               f"> 🛟 Real human support, no auto-replies.\n> 📄 We operate under public Terms of Service; documents are in the menu.\n\n⭐ <b>{BRAND}</b> — connect and forget."),
+               f"> 🛟 Real human support, no auto-replies.\n> 📄 We operate under public Terms of Service; documents — buttons below this text.\n\n⭐ <b>{BRAND}</b> — connect and forget."),
     },
     "devices": {
         "ru": ("📱 <b>Устройства</b>\n\n> 📦 Тариф «{plan}» - включено устройств: <b>{devices}</b>.\n"
