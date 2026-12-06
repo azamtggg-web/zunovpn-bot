@@ -406,7 +406,7 @@ async def cb_lang(cb: CallbackQuery, bot: Bot):
 @router.callback_query(F.data == "help")
 async def cb_help(cb: CallbackQuery, bot: Bot):
     await cb.answer()
-    await show_help(bot, cb.from_user.id, cb.message.chat.id, L(cb.from_user.id))
+    await show_help(bot, cb.from_user.id, L(cb.from_user.id))
 
 
 @router.callback_query(F.data == "devices")
