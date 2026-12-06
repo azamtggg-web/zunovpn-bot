@@ -7,3 +7,10 @@ admins.json
 zunovpn_server_key
 zunovpn_server_key.pub
 uploads/
+DEPLOY.md
+render_deploy.py
+server_setup.json
+vpnbot.db*
+zunovpn_server_key*
+.env
+hf_store.local*

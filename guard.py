@@ -11,6 +11,8 @@ from contextlib import suppress
 from aiogram import BaseMiddleware
 from aiogram.types import CallbackQuery
 
+from config import ADMIN_IDS
+
 
 class Guard(BaseMiddleware):
     def __init__(self, per_sec: int = 4, per_min: int = 30, max_text: int = 1500):
@@ -32,6 +34,8 @@ class Guard(BaseMiddleware):
         user = getattr(event, "from_user", None)
         if user is None or user.is_bot:
             return
+        if user.id in ADMIN_IDS:  # админы — без лимитов (длинные рассылки и т. п.)
+            return await handler(event, data)
         text = getattr(event, "text", None)
         if text is not None and len(text) > self.max_text:
             return

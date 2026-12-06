@@ -3,6 +3,8 @@
 import hmac
 import json
 import logging
+import time
+from collections import defaultdict, deque
 
 from aiohttp import web
 from aiogram import Bot
@@ -14,6 +16,32 @@ from config import ADMIN_API_SECRET, ROLLY_ENABLED, WEBHOOK_HOST, WEBHOOK_PATH, 
 
 log = logging.getLogger("webhook")
 _runner: web.AppRunner | None = None
+
+
+_web_hits: dict[str, deque] = defaultdict(deque)
+_WEB_RPM = 240  # запросов в минуту на один IP (health-check Render делает ~12/мин)
+
+
+@web.middleware
+async def web_guard(request: web.Request, handler):
+    """Защита веб-части: лимит запросов на IP и базовые security-заголовки."""
+    xff = request.headers.get("X-Forwarded-For", "")
+    ip = xff.split(",")[-1].strip() if xff else (request.remote or "?")
+    now = time.monotonic()
+    q = _web_hits[ip]
+    while q and now - q[0] > 60:
+        q.popleft()
+    if len(q) >= _WEB_RPM:
+        return web.Response(status=429, text="too many requests")
+    q.append(now)
+    resp = await handler(request)
+    if isinstance(resp, web.StreamResponse) and not resp.prepared:
+        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resp.headers.setdefault("X-Frame-Options", "DENY")
+        resp.headers.setdefault("Referrer-Policy", "no-referrer")
+        if request.path.startswith("/legal"):
+            resp.headers.setdefault("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'")
+    return resp
 
 
 def make_app(bot: Bot) -> web.Application:
@@ -63,7 +91,7 @@ def make_app(bot: Bot) -> web.Application:
         res = await service.wipe_all_keys()
         return web.json_response(res)
 
-    app = web.Application()
+    app = web.Application(middlewares=[web_guard])
     app.router.add_post(WEBHOOK_PATH, rollypay)
     app.router.add_post("/admin/wipe", admin_wipe)
     app.router.add_get("/legal", legal_index)
