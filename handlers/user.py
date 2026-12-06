@@ -300,6 +300,12 @@ async def cb_menu(cb: CallbackQuery, bot: Bot):
     await edit(cb, screens.main_screen(cb.from_user.id, lang), kb.main_inline(lang, cb.from_user.id))
 
 
+@router.callback_query(F.data == "more")
+async def cb_more(cb: CallbackQuery, bot: Bot):
+    lang = L(cb.from_user.id)
+    await edit(cb, texts.t(lang, "more_screen"), kb.more(lang))
+
+
 @router.callback_query(F.data == "plans")
 async def cb_plans(cb: CallbackQuery):
     await edit(cb, screens.plans_screen(L(cb.from_user.id)), kb.plans(L(cb.from_user.id)))

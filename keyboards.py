@@ -3,6 +3,7 @@
 С Bot API 9.4 кнопки красятся: primary (синяя), success (зелёная), danger (красная)."""
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
+import config
 from config import ADMIN_IDS, CABINET_URL, CURRENCY, DEVICE_ADDON_ID, DEVICE_ADDON_PRICE, LANGS, PLAN_BY_ID, PLANS
 from texts import t
 import legal
@@ -12,11 +13,11 @@ LABELS = {
     "ru": {"buy": "💳 Купить подписку", "connect": "🔁 Подключиться", "devices": "📱 Устройства",
            "invite": "👥 Пригласить", "support": "🎧 Поддержка", "cabinet": "👤 Личный кабинет",
            "about": "🌳 О сервисе", "lang": "🌐 Язык", "my": "📱 Моя подписка",
-           "offer": "📄 Оферта", "privacy": "🔒 Конфиденциальность"},
+           "offer": "📄 Оферта", "privacy": "🔒 Конфиденциальность", "more": "ℹ️ Ещё", "plans_short": "💳 Тарифы"},
     "en": {"buy": "💳 Buy subscription", "connect": "🔁 Connect", "devices": "📱 Devices",
            "invite": "👥 Invite", "support": "🎧 Support", "cabinet": "👤 Dashboard",
            "about": "🌳 About", "lang": "🌐 Language", "my": "📱 My subscription",
-           "offer": "📄 Terms", "privacy": "🔒 Privacy"},
+           "offer": "📄 Terms", "privacy": "🔒 Privacy", "more": "ℹ️ More", "plans_short": "💳 Plans"},
 }
 
 
@@ -37,7 +38,32 @@ def back(lang: str, cb: str = "menu") -> list[InlineKeyboardButton]:
 
 
 def main_inline(lang: str, uid: int | None = None) -> InlineKeyboardMarkup:
-    """Главный экран «как в референсе», но без нижней клавиатуры: две широкие цветные кнопки + ряды по две."""
+    """Главное меню: компактное (2×2 + «Ещё») или полное — зависит от MENU_LAYOUT."""
+    if config.MENU_LAYOUT == "full":
+        return main_inline_full(lang, uid)
+    L = LABELS[lang]
+    rows = [
+        [ib(L["plans_short"], "plans", "primary"), ib(L["connect"], "help", "success")],
+        [ib(L["support"], "support"), ib(L["more"], "more")],
+    ]
+    if uid is not None and uid in ADMIN_IDS:
+        rows.append([ib("⚙️ Админ-панель" if lang == "ru" else "⚙️ Admin panel", "adm:menu", "danger")])
+    return mk(rows)
+
+
+def more(lang: str) -> InlineKeyboardMarkup:
+    """Экран «Ещё»: подсказка, устройства, приглашение, о сервисе, документы, язык."""
+    L = LABELS[lang]
+    return mk([
+        [ib(L["my"], "my"), ib(L["invite"], "invite")],
+        [ib(L["about"], "about"), ib(L["lang"], "lang")],
+        [ib(L["offer"], "doc:offer"), ib(L["privacy"], "doc:privacy")],
+        back(lang),
+    ])
+
+
+def main_inline_full(lang: str, uid: int | None = None) -> InlineKeyboardMarkup:
+    """Прежнее меню (все кнопки в главном экране) — включается MENU_LAYOUT=full."""
     L = LABELS[lang]
     cab = ([InlineKeyboardButton(text=f"{L['cabinet']} ↗", url=CABINET_URL)] if CABINET_URL
            else [ib(L["my"], "my")])
@@ -130,7 +156,8 @@ def invite_share(query: str) -> InlineKeyboardMarkup:
 def my_actions(lang: str) -> InlineKeyboardMarkup:
     help_txt = "🔌 Как подключить" if lang == "ru" else "🔌 How to connect"
     renew_txt = "💳 Продлить" if lang == "ru" else "💳 Renew"
-    return mk([[ib(help_txt, "help", "success"), ib(renew_txt, "plans", "primary")], back(lang)])
+    dev_txt = "📱 Устройства" if lang == "ru" else "📱 Devices"
+    return mk([[ib(help_txt, "help", "success"), ib(renew_txt, "plans", "primary")], [ib(dev_txt, "devices")], back(lang)])
 
 
 def support_reply(uid: int) -> InlineKeyboardMarkup:

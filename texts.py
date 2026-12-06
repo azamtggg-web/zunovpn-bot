@@ -164,6 +164,10 @@ T = {
               f"🕒 Hours: {SUPPORT_HOURS}\n\n"
               "💡 For VPN issues, tell us your carrier and the app (e.g. Megafon + Hiddify on iPhone).",
     },
+    "more_screen": {
+        "ru": "ℹ️ <b>Разделы</b>\n\n📱 Подписка и ключ · 📱 Устройства · 👥 Пригласить друга · 🌳 О сервисе · 📄 Документы · 🌐 Язык",
+        "en": "ℹ️ <b>Sections</b>\n\n📱 Subscription & key · 📱 Devices · 👥 Invite a friend · 🌳 About · 📄 Documents · 🌐 Language",
+    },
     "consent": {
         "ru": ("📄 <b>Документы сервиса</b>\n\n"
                "Перед началом ознакомьтесь с условиями:\n"

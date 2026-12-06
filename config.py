@@ -137,4 +137,5 @@ LEGAL_OPERATOR = _env("LEGAL_OPERATOR", BRAND)                        # кто �
 LEGAL_BOT = _env("LEGAL_BOT", "ZunooVPN_bot").lstrip("@")             # контакт в документах: бот поддержки
 LEGAL_EMAIL = _env("LEGAL_EMAIL")                                      # доп. контакт (необязательно)
 LEGAL_VERSION = _env("LEGAL_VERSION", "1.0")                           # редакция документов: при изменении текста поднять
+MENU_LAYOUT = _env("MENU_LAYOUT", "compact")                      # compact (2×2 + «Ещё») | full (все кнопки в главном меню)
 ADMIN_API_SECRET = _env("ADMIN_API_SECRET")                           # секрет для POST /admin/wipe (служебный HTTP-вызов владельца)
