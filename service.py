@@ -2,6 +2,7 @@
 """Бизнес-логика: подтверждение оплаты, выдача ключа / докупка устройств, уведомления админов, бонусы."""
 import asyncio
 import logging
+from html import escape
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError
@@ -70,27 +71,29 @@ async def on_payment_paid(bot: Bot, order_id: int, payment_id: str | None = None
         db.set_payment_id(order_id, payment_id)
     db.set_order_status(order_id, "paid")
     order = db.get_order(order_id)
-    lang = db.get_lang(order["user_id"])
-    await safe_send(bot, order["user_id"], texts.t(lang, "paid_wait_key", oid=order_id))
+    uid, lang = order["user_id"], db.get_lang(order["user_id"])
 
     # докупка устройства — ключ не нужен, начисляем сразу
     if order["plan_id"] == DEVICE_ADDON_ID:
-        await grant_device(bot, order["user_id"], order_id, admin_id=0)
+        await grant_device(bot, uid, order_id, admin_id=0)
         return True
 
     if marzban.enabled():
-        # автовыдача: создаём пользователя в панели и сразу отправляем ключ клиенту
+        # автовыдача: клиент получает ОДНО сообщение — карточка с ключом и меню под ней
         try:
-            await issue_key(bot, uid=order["user_id"], plan_id=order["plan_id"], order_id=order_id,
+            await issue_key(bot, uid=uid, plan_id=order["plan_id"], order_id=order_id,
                             key_text=None, key_file_id=None, admin_id=0)
             await notify_admins(bot, "💰 <b>Оплата получена (RollyPay) — ключ выдан автоматически</b>\n"
                                     + order_brief(order, "авто-оплата"))
         except Exception as e:  # noqa: BLE001
             log.exception("auto issue failed")
+            await safe_send(bot, uid, texts.t(lang, "paid_wait_key", oid=order_id))
             await notify_admins(bot, f"💰 <b>Оплата получена, но автовыдача не удалась</b> ({e}) — выдайте вручную\n"
                                       + order_brief(order, "авто-оплата"), kb.admin_order(order))
         return True
 
+    # панель не настроена — ключ выдаст админ, предупреждаем клиента
+    await safe_send(bot, uid, texts.t(lang, "paid_wait_key", oid=order_id))
     await notify_admins(bot, "💰 <b>Оплата получена (RollyPay)</b>\n" + order_brief(order, "авто-оплата"),
                         kb.admin_order(order))
     return True
@@ -168,10 +171,11 @@ async def deliver_key(bot: Bot, uid: int, lang: str, sub) -> None:
     if sub["key_file_id"]:
         await bot.send_document(uid, sub["key_file_id"], caption=texts.t(lang, "key_delivered_file", **fmt))
     else:
-        # карточка → затем ключ отдельным сообщением-кодом (с кнопкой «копировать»), как в референсе
-        await bot.send_message(uid, texts.t(lang, "key_delivered", **fmt), disable_web_page_preview=True)
+        # одно сообщение: карточка тарифа + ключ + подсказка, под ним — главное меню
+        text = texts.t(lang, "key_delivered", **fmt)
         if sub["key_text"]:
-            await bot.send_message(uid, f"<code>{sub['key_text']}</code>")
+            text += f"\n<code>{escape(sub['key_text'])}</code>\n\n" + texts.t(lang, "key_connect_hint")
+        await bot.send_message(uid, text, disable_web_page_preview=True, reply_markup=kb.main_inline(lang, uid))
 
 
 def _order_promo(uid: int, order_id: int | None) -> tuple[str | None, int]:
@@ -217,12 +221,7 @@ async def issue_key(bot: Bot, *, uid: int, plan_id: str, order_id: int | None,
     if promo_code:
         await safe_send(bot, uid, texts.t(lang, "promo_applied", code=promo_code, days=promo_days,
                                          dd=texts.days_word(lang, promo_days)))
-    # подписка оформлена → сразу показываем главное меню с открытыми разделами
-    try:
-        await bot.send_message(uid, screens.main_screen(uid, lang), reply_markup=kb.main_inline(lang, uid),
-                               disable_web_page_preview=True)
-    except TelegramAPIError as e:  # noqa: BLE001
-        log.warning("main screen after issue: %s", e)
+    # меню уже прикреплено к карточке ключа (deliver_key) — отдельного сообщения не нужно
     await _referral_bonus(bot, uid, order_id, plan.id)
 
 

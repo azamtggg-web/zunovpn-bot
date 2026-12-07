@@ -172,6 +172,10 @@ T = {
         "en": ("🎉 <b>Payment confirmed — access granted!</b>\n\n📦 Plan: <b>{plan}</b>\n📅 Valid until: <b>{expires}</b>\n"
                "📱 Devices: <b>{devices}</b>\n\n⭐ {BRAND}\n\n<b>YOUR KEY ↓</b>"),
     },
+    "key_connect_hint": {
+        "ru": "🔌 Как подключиться — кнопка «🔁 Подключиться» в меню ниже.",
+        "en": "🔌 How to connect — tap “🔁 Connect” in the menu below.",
+    },
     "key_delivered_file": {
         "ru": ("🎉 <b>Оплата подтверждена - доступ открыт!</b>\n\n📦 Тариф: <b>{plan}</b>\n📅 Действует до: <b>{expires}</b>\n"
                "📱 Устройств: <b>{devices}</b>\n\n📎 Файл конфигурации - во вложении. Откройте его в приложении (Hiddify / WireGuard).\n\n"
