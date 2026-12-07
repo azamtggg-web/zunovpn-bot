@@ -109,6 +109,18 @@ PAYMENT_DETAILS = _env("PAYMENT_DETAILS", "карта 0000 0000 0000 0000, по�
 REMIND_DAYS_BEFORE = int(_env("REMIND_DAYS_BEFORE", "3"))
 DISPLAY_TZ = _env("DISPLAY_TZ", "Europe/Moscow")
 REFERRAL_BONUS_DAYS = int(_env("REFERRAL_BONUS_DAYS", "5"))   # 0 — выключить бонусы
+# Двусторонняя рефералка: пригласившему +REFERRAL_BONUS_DAYS за каждую покупку друга,
+# приглашённому — +REFERRAL_INVITEE_BONUS_DAYS к его первой оплаченной подписке (0 — выключить)
+REFERRAL_INVITEE_BONUS_DAYS = int(_env("REFERRAL_INVITEE_BONUS_DAYS", "3"))
+
+# ── Промокоды (бонусные дни к подписке; цена заказа не меняется) ──
+PROMO_ENABLED = _env("PROMO_ENABLED", "1") == "1"
+PROMO_CODE_MAX_LEN = 24
+
+# ── Автопост «Статус сервера» в канал: день недели (0 = понедельник) и час по DISPLAY_TZ ──
+STATUS_WEEKDAY = int(_env("STATUS_WEEKDAY", "0"))
+STATUS_HOUR = int(_env("STATUS_HOUR", "12"))
+VPN_LOCATION = _env("VPN_LOCATION")          # подпись локации сервера в статусе (пусто — не показывать)
 
 
 @dataclass(frozen=True)

@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 import db
 import keyboards as kb
 from config import BRAND, CABINET_URL, DEVICES_DEFAULT, DEVICES_MAX, DEVICE_ADDON_PRICE, DEVICE_ADDON_ID, \
-    PLAN_TITLE_EN, DISPLAY_TZ, PLAN_BY_ID, PLANS, REFERRAL_BONUS_DAYS, TIERS, TIER_BY_PLAN, \
+    PLAN_TITLE_EN, DISPLAY_TZ, PLAN_BY_ID, PLANS, REFERRAL_BONUS_DAYS, REFERRAL_INVITEE_BONUS_DAYS, TIERS, TIER_BY_PLAN, \
     plan_data_limit_gb, plan_devices
 from texts import days_word, devices_word, t
 
@@ -167,15 +167,27 @@ def _plan_screen_raw(lang: str, plan_id: str) -> str:
              dd=days_word(lang, p.days), devices=plan_devices(plan_id), traffic=traffic, save=save, price=kb.money(p.price))
 
 
+def promo_line(lang: str, order) -> str:
+    """Строка «Промокод X: +N дней в подарок» для экранов оплаты ('' — если промокода нет)."""
+    try:
+        code, days = order["promo_code"], int(order["promo_days"] or 0)
+    except (IndexError, KeyError):
+        return ""
+    if not code or days <= 0:
+        return ""
+    return t(lang, "promo_line", code=escape(code), days=days, dd=days_word(lang, days))
+
+
 def pay_url_screen(lang: str, order) -> str:
-    return t(lang, "pay_url_screen", oid=order["id"], title=plan_title(order["plan_id"], lang),
-             price=kb.money(order["amount"]))
+    return (t(lang, "pay_url_screen", oid=order["id"], title=plan_title(order["plan_id"], lang),
+              price=kb.money(order["amount"])) + promo_line(lang, order))
 
 
 def manual_pay_screen(lang: str, order) -> str:
     from config import PAYMENT_TITLE, PAYMENT_DETAILS
-    return t(lang, "manual_pay_screen", oid=order["id"], title=plan_title(order["plan_id"], lang),
-             price=kb.money(order["amount"]), ptitle=escape(PAYMENT_TITLE), pdetails=escape(PAYMENT_DETAILS))
+    return (t(lang, "manual_pay_screen", oid=order["id"], title=plan_title(order["plan_id"], lang),
+              price=kb.money(order["amount"]), ptitle=escape(PAYMENT_TITLE), pdetails=escape(PAYMENT_DETAILS))
+            + promo_line(lang, order))
 
 
 def my_screen(uid: int, lang: str) -> str:
@@ -202,6 +214,10 @@ def devices_screen(uid: int, lang: str) -> str | None:
 def invite_screen(uid: int, bot_username: str, lang: str) -> str:
     url = f"https://t.me/{bot_username}?start=ref_{uid}"
     bonus = t(lang, "invite_bonus") if REFERRAL_BONUS_DAYS > 0 else ""
+    if REFERRAL_INVITEE_BONUS_DAYS > 0:
+        bonus += t(lang, "invite_bonus_friend")
+    if bonus:
+        bonus += t(lang, "invite_share_hint")   # делиться ссылкой — в личке (юридическая гигиена)
     return t(lang, "invite", url=url, n=db.count_referrals(uid), n_paid=db.count_paid_referrals(uid), bonus=bonus)
 
 

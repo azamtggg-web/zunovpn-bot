@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Все клиентские тексты (RU / EN). Формулировки главного экрана и экрана оплаты — по образцу референса."""
-from config import BRAND, DEVICES_DEFAULT, DEVICES_MAX, DEVICE_ADDON_ID, DEVICE_ADDON_PRICE, PLANS, REFERRAL_BONUS_DAYS, \
+from config import BRAND, DEVICES_DEFAULT, DEVICES_MAX, DEVICE_ADDON_ID, DEVICE_ADDON_PRICE, PLANS, REFERRAL_BONUS_DAYS, REFERRAL_INVITEE_BONUS_DAYS, \
     SUPPORT_CONTACT, SUPPORT_HOURS
 
 
@@ -52,8 +52,8 @@ T = {
     # ── оплата ──
     "plans_title": {"ru": "⚡ <b>Покупка подписки {BRAND}</b>", "en": "⚡ <b>Get {BRAND} subscription</b>"},
     "plans_what": {"ru": "Что вы получаете:", "en": "What you get:"},
-    "plans_feat4": {"ru": "🔐 Шифрование Reality — трафик не отличается от обычного HTTPS.",
-                    "en": "🔐 Reality encryption — traffic looks like ordinary HTTPS."},
+    "plans_feat4": {"ru": "🔐 Шифрование Reality — современные стандарты безопасности.",
+                    "en": "🔐 Reality encryption — modern security standards."},
     "plans_choose_level": {"ru": "⬇️ <b>Выберите уровень подписки:</b>", "en": "⬇️ <b>Choose your subscription level:</b>"},
     "tier_basic_btn": {"ru": "⚡ Базовая", "en": "⚡ Basic"},
     "tier_premium_btn": {"ru": "⭐ Premium", "en": "⭐ Premium"},
@@ -64,7 +64,7 @@ T = {
     "tier_premium_title": {"ru": "⭐ <b>Premium подписка</b>", "en": "⭐ <b>Premium subscription</b>"},
     "tier_premium_feat1": {"ru": "♾ Безлимит без дневного лимита", "en": "♾ Unlimited, no daily cap"},
     "tier_premium_feat2": {"ru": "🚀 Максимальная скорость на сервере", "en": "🚀 Maximum server speed"},
-    "tier_premium_feat3": {"ru": "🎧 YouTube, TikTok, Telegram — без лагов", "en": "🎧 YouTube, TikTok, Telegram — no lag"},
+    "tier_premium_feat3": {"ru": "🌍 Стабильная скорость в любое время", "en": "🌍 Stable speed at any time"},
     "tier_basic_traffic": {"ru": "📶 Трафик: <b>{gb} ГБ</b> за каждый месяц подписки", "en": "📶 Traffic: <b>{gb} GB</b> for every month"},
     "tier_basic_limits": {"ru": "📊 {rows}", "en": "📊 {rows}"},
     "tier_basic_total": {"ru": "📏 Лимит общий на весь срок — не сбрасывается", "en": "📏 The cap covers the whole period — no resets"},
@@ -190,6 +190,38 @@ T = {
         "ru": f"🎁 <b>Вам начислено {REFERRAL_BONUS_DAYS} дн. за друга!</b>\nПо вашей ссылке купили подписку — срок вашего доступа продлен.\nНовый срок действия: <b>{{expires}}</b>",
         "en": f"🎁 <b>+{REFERRAL_BONUS_DAYS} days for a friend!</b>\nSomeone bought a subscription via your link — your access has been extended.\nNew expiry date: <b>{{expires}}</b>",
     },
+    # ── рефералка: бонус приглашённому + подсказка «делиться в личке» ──
+    "ref_invitee_bonus": {
+        "ru": "🎁 <b>Вам +{days} {dd} в подарок</b>\nВы пришли по приглашению друга — спасибо, что выбрали {BRAND}.\nНовый срок действия: <b>{expires}</b>",
+        "en": "🎁 <b>+{days} {dd} as a gift</b>\nYou joined via a friend’s invitation — thanks for choosing {BRAND}.\nNew expiry date: <b>{expires}</b>",
+    },
+    "invite_bonus_friend": {
+        "ru": f" Другу — <b>+{REFERRAL_INVITEE_BONUS_DAYS} {plural_ru(REFERRAL_INVITEE_BONUS_DAYS, 'день', 'дня', 'дней')}</b> к первой покупке.",
+        "en": f" Your friend gets <b>+{REFERRAL_INVITEE_BONUS_DAYS} {days_word('en', REFERRAL_INVITEE_BONUS_DAYS)}</b> on their first purchase.",
+    },
+    "invite_share_hint": {
+        "ru": "\n> 💌 Делитесь ссылкой в личных сообщениях с теми, кого знаете, — так удобнее и вам, и им.",
+        "en": "\n> 💌 Share the link in private messages with people you know — it works best for both sides.",
+    },
+    # ── промокоды ──
+    "promo_btn": {"ru": "🏷 Промокод", "en": "🏷 Promo code"},
+    "promo_btn_set": {"ru": "🏷 {code}: +{days} {dd} · убрать", "en": "🏷 {code}: +{days} {dd} · remove"},
+    "promo_enter_prompt": {
+        "ru": "🏷 <b>Промокод</b>\n\nОтправьте код одним сообщением — бонусные дни прибавятся к подписке после оплаты.\n\n/cancel — отмена.",
+        "en": "🏷 <b>Promo code</b>\n\nSend the code in one message — bonus days are added to your subscription after payment.\n\n/cancel — cancel.",
+    },
+    "promo_bad_not_found": {"ru": "Такого промокода нет. Проверьте написание и попробуйте ещё раз.",
+                            "en": "No such promo code. Check the spelling and try again."},
+    "promo_bad_inactive": {"ru": "Этот промокод больше не действует.", "en": "This promo code is no longer active."},
+    "promo_bad_expired": {"ru": "Срок действия промокода истёк.", "en": "This promo code has expired."},
+    "promo_bad_exhausted": {"ru": "Лимит активаций этого промокода исчерпан.", "en": "This promo code has reached its activation limit."},
+    "promo_bad_used": {"ru": "Вы уже использовали этот промокод.", "en": "You have already used this promo code."},
+    "promo_applied": {"ru": "🏷 <b>Промокод {code} применён</b>\n🎁 К подписке добавлено <b>+{days} {dd}</b>",
+                      "en": "🏷 <b>Promo code {code} applied</b>\n🎁 <b>+{days} {dd}</b> added to your subscription"},
+    "promo_line": {"ru": "\n🏷 Промокод <b>{code}</b>: +{days} {dd} в подарок",
+                   "en": "\n🏷 Promo code <b>{code}</b>: +{days} {dd} as a gift"},
+    "promo_cleared": {"ru": "Промокод убран.", "en": "Promo code removed."},
+    "promo_cancel_prompt": {"ru": "← Отмена", "en": "← Cancel"},
     # ── напоминания ──
     "expires_soon": {
         "ru": "⏳ <b>{BRAND}: доступ заканчивается {expires}</b>\nОсталось <b>{days} {dd}.</b> Чтобы не остаться без интернета — продлите подписку заранее: меню → «💳 Купить подписку».",
@@ -210,7 +242,7 @@ T = {
         "en": ("🔌 <b>How to connect</b>\n\n<b>1.</b> Install the app:\n  • <b>Android</b> — Hiddify or v2rayNG\n"
                "  • <b>iPhone</b> — Hiddify or Streisand\n  • <b>Windows / macOS</b> — Hiddify, v2rayN or V2Box\n\n"
                "<b>2.</b> Copy your key (the 📋 button next to the key message) and add it in the app: “+” → <i>Add from clipboard</i>.\n\n"
-               "<b>3.</b> Tap <b>Connect</b>. Done — unrestricted internet.\n\n"
+               "<b>3.</b> Tap <b>Connect</b>. Done — your connection is protected.\n\n"
                "⚠️ Your key is personal: don’t share it, or it will be reset.\n"
                "If something doesn’t work, tap “🎧 Support” in the menu and message us — we’ll help you set it up."),
     },
@@ -323,6 +355,9 @@ ADMIN_HELP = (
     "/delorder &lt;id&gt; — удалить заказ без ключа\n"
     "/post — опубликовать сообщение в канал (отправьте его боту)\n"
     "/postready — готовые посты для канала одной кнопкой\n"
+    "/statuspost — опубликовать «Статус сервера» сейчас · /statuspreview — только показать текст\n"
+    "/promo &lt;код&gt; &lt;дней&gt; [лимит] [срок_дней] — создать промокод (бонусные дни к подписке)\n"
+    "/promos — список промокодов · /promodel &lt;код&gt; · /promoon &lt;код&gt;\n"
     "/channel — проверить подключение канала\n"
     "/stats — статистика\n"
     "/users — последние пользователи\n"

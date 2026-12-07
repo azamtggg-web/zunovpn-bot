@@ -52,6 +52,27 @@ CREATE TABLE IF NOT EXISTS subs (
     active       INTEGER NOT NULL DEFAULT 1,
     reminded_at  TEXT
 );
+CREATE TABLE IF NOT EXISTS promos (
+    code       TEXT PRIMARY KEY,
+    days       INTEGER NOT NULL,
+    max_uses   INTEGER NOT NULL DEFAULT 0,   -- 0 — без лимита активаций
+    uses       INTEGER NOT NULL DEFAULT 0,
+    expires_at TEXT,                         -- NULL — бессрочно
+    active     INTEGER NOT NULL DEFAULT 1,
+    note       TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS promo_redemptions (
+    code       TEXT NOT NULL,
+    user_id    INTEGER NOT NULL,
+    order_id   INTEGER,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (code, user_id)              -- один промокод — один раз на пользователя
+);
+CREATE TABLE IF NOT EXISTS kv (
+    key   TEXT PRIMARY KEY,
+    value TEXT
+);
 """
 
 
@@ -74,7 +95,9 @@ def init() -> None:
         for stmt in ("ALTER TABLE users ADD COLUMN lang TEXT NOT NULL DEFAULT 'ru'",
                       "ALTER TABLE users ADD COLUMN consent_at TEXT",
                       "ALTER TABLE users ADD COLUMN doc_version TEXT",
-                      "ALTER TABLE users ADD COLUMN channel_ok INTEGER NOT NULL DEFAULT 0",):
+                      "ALTER TABLE users ADD COLUMN channel_ok INTEGER NOT NULL DEFAULT 0",
+                      "ALTER TABLE orders ADD COLUMN promo_code TEXT",
+                      "ALTER TABLE orders ADD COLUMN promo_days INTEGER NOT NULL DEFAULT 0",):
             try:
                 _conn.execute(stmt)
             except sqlite3.OperationalError:
@@ -214,6 +237,87 @@ def set_order_status(oid: int, status: str, admin_id: int | None = None) -> None
 
 def set_payment_id(oid: int, payment_id: str) -> None:
     _q("UPDATE orders SET payment_id=? WHERE id=?", payment_id, oid)
+
+
+def set_order_promo(oid: int, code: str | None, days: int = 0) -> None:
+    """Привязать промокод к заказу (code=None — снять). Бонусные дни начисляются при выдаче ключа."""
+    _q("UPDATE orders SET promo_code=?, promo_days=? WHERE id=?", code, int(days or 0), oid)
+
+
+def promo_redeemed(code: str, uid: int) -> bool:
+    return _one("SELECT 1 FROM promo_redemptions WHERE code=? AND user_id=?", normalize_promo(code), uid) is not None
+
+
+# ── ключ/значение (служебное состояние: дата последнего сбоя и т. п.) ──
+def kv_get(key: str, default: str | None = None) -> str | None:
+    r = _one("SELECT value FROM kv WHERE key=?", key)
+    return r["value"] if r and r["value"] is not None else default
+
+
+def kv_set(key: str, value: str) -> None:
+    _q("INSERT INTO kv(key, value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", key, value)
+
+
+# ── промокоды (бонусные дни к подписке) ──
+def normalize_promo(code: str) -> str:
+    """Код храним в верхнем регистре без пробелов: пользователь может ввести «gift 7» или «Gift7»."""
+    return (code or "").strip().upper().replace(" ", "")
+
+
+def create_promo(code: str, days: int, max_uses: int = 0, expires_at: str | None = None,
+                 note: str = "") -> bool:
+    """Создать промокод. False — такой код уже существует."""
+    cur = _q("INSERT OR IGNORE INTO promos(code, days, max_uses, expires_at, note, created_at) VALUES(?,?,?,?,?,?)",
+             code, int(days), int(max_uses), expires_at, note, iso(utcnow()))
+    return cur.rowcount > 0
+
+
+def get_promo(code: str):
+    return _one("SELECT * FROM promos WHERE code=?", normalize_promo(code))
+
+
+def list_promos() -> list:
+    return _all("SELECT * FROM promos ORDER BY created_at DESC, code")
+
+
+def set_promo_active(code: str, active: bool) -> bool:
+    cur = _q("UPDATE promos SET active=? WHERE code=?", 1 if active else 0, normalize_promo(code))
+    return cur.rowcount > 0
+
+
+def promo_error(code: str, uid: int) -> str | None:
+    """None — промокод можно применить; иначе причина: not_found | inactive | expired | exhausted | used."""
+    code = normalize_promo(code)
+    if not code:
+        return "not_found"
+    p = get_promo(code)
+    if not p:
+        return "not_found"
+    if not p["active"]:
+        return "inactive"
+    if p["expires_at"] and p["expires_at"] <= iso(utcnow()):
+        return "expired"
+    if p["max_uses"] and p["uses"] >= p["max_uses"]:
+        return "exhausted"
+    if promo_redeemed(code, uid):
+        return "used"
+    return None
+
+
+def promo_use(code: str, uid: int, order_id: int | None) -> None:
+    """Засчитать активацию: +1 к счётчику и запись в promo_redemptions (атомарно)."""
+    code = normalize_promo(code)
+    with _lock:
+        _conn.execute("INSERT OR IGNORE INTO promo_redemptions(code, user_id, order_id, created_at) VALUES(?,?,?,?)",
+                      (code, uid, order_id, iso(utcnow())))
+        _conn.execute("UPDATE promos SET uses=uses+1 WHERE code=?", (code,))
+        _conn.commit()
+    global _dirty
+    _dirty = True
+
+
+def new_users_since(days: int) -> int:
+    return _one("SELECT COUNT(*) c FROM users WHERE created_at>?", iso(utcnow() - timedelta(days=days)))["c"]
 
 
 def open_orders(limit: int = 20):

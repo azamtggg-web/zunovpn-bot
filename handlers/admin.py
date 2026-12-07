@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """Админ-часть: заказы, подтверждение оплаты, выдача ключа, статистика, рассылка, ручная выдача, бан."""
 import logging
+import re
+from datetime import timedelta
 from html import escape
 
 from aiogram import Bot, F, Router
@@ -231,6 +233,74 @@ async def cmd_delorder(m: Message):
     await m.answer(f"🗑 Заказ №{oid} удалён\n"
                    f"Пользователь: <code>{row['user_id']}</code> · тариф <code>{row['plan_id']}</code> · "
                    f"{row['amount']} ₽ · статус <code>{row['status']}</code>")
+
+
+# ── промокоды (бонусные дни к подписке; цена заказа не меняется) ──
+@router.message(Command("promo"), IsAdmin())
+async def cmd_promo(m: Message):
+    """//promo <код> <дней> [лимит_активаций] [срок_дней] [комментарий]"""
+    parts = (m.text or "").split()
+    if len(parts) < 3 or not parts[2].isdigit() or int(parts[2]) <= 0:
+        return await m.answer("Формат: <code>/promo &lt;код&gt; &lt;дней&gt; [лимит] [срок_дней] [комментарий]</code>\n"
+                              "Например: <code>/promo GIFT7 7 100 14 новогодний</code> — +7 дней, 100 активаций, 14 дней")
+    code = db.normalize_promo(parts[1])
+    if not re.fullmatch(r"[A-Z0-9_-]{3,24}", code):
+        return await m.answer("Код: 3–24 символа, латиница, цифры, <code>_</code> или <code>-</code> (регистр не важен).")
+    days = int(parts[2])
+    max_uses = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else 0
+    valid_days = int(parts[4]) if len(parts) > 4 and parts[4].isdigit() else 0
+    note = " ".join(parts[5:])[:80]
+    expires = db.iso(db.utcnow() + timedelta(days=valid_days)) if valid_days else None
+    if not db.create_promo(code, days, max_uses, expires, note):
+        return await m.answer(f"Промокод <code>{code}</code> уже существует. Список: /promos · отключить: /promodel {code}")
+    await m.answer(f"✅ Промокод <code>{code}</code>: <b>+{days} дн.</b> к подписке\n"
+                   f"Лимит активаций: {max_uses or 'без лимита'} · срок: {valid_days or 'бессрочно'}"
+                   f"{f' · {note}' if note else ''}\n\n"
+                   f"Пользователь вводит его на карточке тарифа (кнопка «🏷 Промокод»).\n"
+                   f"⚠️ Не публикуйте промокоды в канале — рассылайте через /broadcast или в личке.")
+
+
+@router.message(Command("promos"), IsAdmin())
+async def cmd_promos(m: Message):
+    rows = db.list_promos()
+    if not rows:
+        return await m.answer("Промокодов пока нет. Создать: <code>/promo GIFT7 7</code>")
+    out = ["🏷 <b>Промокоды</b>", ""]
+    for p in rows:
+        st = "✅" if p["active"] else "⛔"
+        exp = screens.fmt_date(p["expires_at"]) if p["expires_at"] else "бессрочно"
+        out.append(f"{st} <code>{p['code']}</code> · +{p['days']} дн. · активаций: {p['uses']}/{p['max_uses'] or '∞'} · до {exp}"
+                   + (f" · {p['note']}" if p['note'] else ""))
+    await m.answer("\n".join(out))
+
+
+@router.message(Command("promodel", "promoon"), IsAdmin())
+async def cmd_promo_toggle(m: Message):
+    parts = (m.text or "").split()
+    if len(parts) != 2:
+        return await m.answer("Формат: /promodel &lt;код&gt; — отключить · /promoon &lt;код&gt; — включить снова")
+    code = db.normalize_promo(parts[1])
+    if not db.set_promo_active(code, parts[0].lstrip("/").split("@")[0] == "promoon"):
+        return await m.answer(f"Промокод <code>{code}</code> не найден. Список: /promos")
+    await m.answer(f"{'✅ Промокод включён' if parts[0].startswith('/promoon') else '⛔ Промокод отключён'}: <code>{code}</code>")
+
+
+# ── канал: «Статус сервера» ──
+@router.message(Command("statuspost", "statuspreview"), IsAdmin())
+async def cmd_statuspost(m: Message, bot: Bot):
+    """/statuspost — опубликовать «Статус сервера» сейчас; /statuspreview — показать текст без публикации."""
+    import channel as ch
+    if not ch.enabled():
+        return await cmd_channel(m, bot)
+    text = await ch.collect_status()
+    if not text:
+        return await m.answer("⚠️ Сервер сейчас недоступен — публиковать статус не нужно (при сбое сработает автопост).")
+    if (m.text or "").startswith("/statuspreview"):
+        return await m.answer(text)
+    if await ch.post(bot, text):
+        await m.answer("✅ Статус опубликован в канале.")
+    else:
+        await m.answer("⚠️ Не удалось опубликовать. Проверьте канал: /channel")
 
 
 @router.message(Command("channel"), IsAdmin())

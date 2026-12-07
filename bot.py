@@ -66,6 +66,7 @@ async def on_startup(bot: Bot) -> None:
     import channel
     if channel.enabled():
         asyncio.create_task(channel.watch_loop(bot))   # пост в канал при сбое/восстановлении сервера
+        asyncio.create_task(channel.status_loop(bot))   # еженедельный «Статус сервера» (пн 12:00 МСК)
         log.info("Канал: автопостинг включён (%s)", config.CHANNEL_ID)
     asyncio.create_task(hf_store.keepalive_loop())
     me = await bot.me()

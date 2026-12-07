@@ -18,26 +18,53 @@ import db
 log = logging.getLogger("channel")
 
 # ── готовые посты: публикуются одной кнопкой через /postready ────────────────
+def _referral_post() -> str:
+    """Пост про рефералку — цифры берутся из config, чтобы текст не расходился с ботом."""
+    import texts
+    fr = config.REFERRAL_BONUS_DAYS
+    to = config.REFERRAL_INVITEE_BONUS_DAYS
+    who = f"вам прибавится <b>+{fr} {texts.days_word('ru', fr)}</b>"
+    if to > 0:
+        who += f", а <b>другу — +{to} {texts.days_word('ru', to)}</b> к его первой покупке"
+    return ("🎁 <b>Пригласите друга — и получите бонус</b>\n\n"
+            f"Когда друг оформит подписку по вашей ссылке, {who}.\n\n"
+            "💎 Приглашений не ограничено: приводите сколько угодно — бонус за каждого.\n\n"
+            "💌 Ссылка — в разделе «👥 Пригласить» в боте. Делитесь ею в личных сообщениях "
+            "с теми, кого знаете: так удобнее и вам, и им.\n\n"
+            "👉 @ZunooVPN_bot → «👥 Пригласить»")
+
+
+# Формулировки — только о свойствах канала (скорость, шифрование, лимиты, цена): без «обхода блокировок»,
+# названий заблокированных сервисов и обещаний «невидимости» трафика (реклама VPN в РФ ограничена с 01.09.2025).
 READY_POSTS: dict[str, tuple[str, str]] = {
+    "pin": ("📌 Навигация (в закреп)", (
+        "🌐 <b>ZunoVPN — что здесь</b>\n\n"
+        "⚡ От 69 ₽ в месяц · на «Premium» — без ограничений по трафику\n"
+        "🔑 Ключ выдаётся сразу в Telegram — без сайтов и регистраций\n"
+        "🔐 Современный протокол VLESS Reality, шифрование TLS 1.3\n"
+        "📱 1 устройство на «Базовой», 3 на «Premium», можно докупить\n\n"
+        "📡 В этом канале: статус серверов, обновления и акции.\n"
+        "🎧 Подключение и поддержка: @ZunooVPN_bot"
+    )),
     "welcome": ("🪪 Карточка как в боте", (
         "🌐 <b>ZunoVPN</b>\n\n"
         "<blockquote expandable>⚠️ Статус: ✅ <b>Сервис работает</b></blockquote>\n"
-        "<blockquote expandable>⚡ Безлимитный трафик и высокая скорость\n"
-        "🔐 Шифрование Reality — не отличается от обычного HTTPS\n"
+        "<blockquote expandable>⚡ От 69 ₽ в месяц · на «Premium» — безлимит\n"
+        "🔐 Современное шифрование — трафик защищён\n"
         "📱 До 3 устройств на одном ключе\n"
-        "🌍 YouTube, TikTok, Telegram — без лагов\n"
+        "🌍 Стабильная скорость в любое время\n"
         "⭐ ZunoVPN</blockquote>\n\n"
         "👉 Подключение занимает минуту: @ZunooVPN_bot\n"
         "🔔 Подпишитесь — здесь новости, акции и статус серверов."
     )),
     "launch": ("🚀 Запуск сервиса", (
         "🚀 <b>ZunoVPN запущен!</b>\n\n"
-        " VPN без ограничений по скорости, который работает на телефоне, ноутбуке и телевизоре.\n\n"
+        "Защищённое соединение для телефона, ноутбука и телевизора — за минуту и без регистрации.\n\n"
         "Что внутри:\n"
-        "⚡ Безлимитный трафик и высокая скорость\n"
-        "🔐 Шифрование Reality — трафик не отличается от обычного HTTPS\n"
+        "⚡ От 69 ₽ в месяц, на «Premium» — без ограничений по трафику\n"
+        "🔐 Шифрование Reality — современные стандарты безопасности\n"
         "📱 До 3 устройств на одном ключе\n"
-        "🌍 YouTube, TikTok, Telegram и любимые сайты — без лагов\n\n"
+        "🌍 Стабильная скорость в любое время\n\n"
         "👉 Подключение занимает минуту: @ZunooVPN_bot\n"
         "🔔 Подпишитесь на канал — здесь будут новости, акции и статус серверов."
     )),
@@ -45,7 +72,7 @@ READY_POSTS: dict[str, tuple[str, str]] = {
         "💳 <b>Тарифы ZunoVPN</b>\n\n"
         "⚡ <b>Базовая</b> — 20 ГБ за каждый месяц (30 дн. — 20 ГБ, 60 дн. — 40 ГБ, 90 дн. — 60 ГБ)\n"
         "30 дней — 69 ₽ · 60 дней — 119 ₽ · 90 дней — 149 ₽\n\n"
-        "⭐ <b>Premium</b> — без дневного лимита, максимальная скорость\n"
+        "⭐ <b>Premium</b> — без ограничений по трафику, максимальная скорость\n"
         "30 дней — 119 ₽ · 60 дней — 209 ₽ · 90 дней — 299 ₽\n\n"
         "📱 Устройств: 1 на «Базовой» и 3 на «Premium» — ключ один на все.\n"
         "🔁 Продление прибавляется к текущему сроку, а не сжигает остаток.\n\n"
@@ -58,17 +85,56 @@ READY_POSTS: dict[str, tuple[str, str]] = {
         "3️⃣ Установите приложение: <b>Hiddify</b> (Android), <b>Streisand</b> или <b>v2Box</b> (iPhone), "
         "<b>v2rayN</b> или <b>Hiddify</b> (Windows/Mac)\n"
         "4️⃣ Нажмите «Добавить из буфера» — и всё, вы в сети 🌍\n\n"
-        "💡 Один ключ работает сразу на нескольких устройствах.\n"
+        "💡 Ключ один на все устройства, которые входят в ваш тариф.\n"
         "🎧 Если что-то не запускается — напишите в поддержку прямо в боте, помогаем быстро."
     )),
-    "referral": ("🎁 Пригласи друга", (
-        "🎁 <b>Пригласите друга — получите +5 дней бесплатно</b>\n\n"
-        "Поделитесь своей ссылкой из раздела «👥 Пригласить» в боте.\n"
-        "Когда друг оформит подписку, <b>вам прибавится +5 дней</b> к сроку — без ограничений по количеству друзей.\n\n"
-        "💡 Бонус начисляется, если у вас есть активная подписка: продлевайте себя бесплатно сколько угодно.\n\n"
-        "👉 Ваша ссылка: @ZunooVPN_bot → «👥 Пригласить»"
+    "referral": ("🎁 Пригласи друга", _referral_post()),
+    "fix": ("🛠 Не подключается? 5 шагов", (
+        "🛠 <b>Не подключается? Проверьте по порядку</b>\n\n"
+        "1️⃣ Ключ скопирован целиком — без пробелов в начале и в конце\n"
+        "2️⃣ Приложение обновлено до последней версии\n"
+        "3️⃣ Включён только один VPN — два одновременно конфликтуют\n"
+        "4️⃣ Выключите и включите VPN заново\n"
+        "5️⃣ Перезагрузите телефон — помогает в половине случаев\n\n"
+        "Не помогло? Напишите в @ZunooVPN_bot — отвечаем лично, без ботов-автоответов."
     )),
-    "status": ("📡 Статус сервера", (
+    "reality": ("🔐 Почему соединение быстрое", (
+        "🔐 <b>Почему соединение быстрое и защищённое</b>\n\n"
+        "Мы используем протокол <b>VLESS Reality</b> с шифрованием <b>TLS 1.3</b> — современный стандарт:\n"
+        "• 🔒 данные защищены так же, как при оплате в онлайн-банке\n"
+        "• ⚡ шифрование почти не отнимает скорость\n"
+        "• 🌍 стабильный канал без лишних переподключений\n\n"
+        "Никаких компромиссов между скоростью и безопасностью.\n\n"
+        "👉 @ZunooVPN_bot"
+    )),
+    "wifi": ("☕ Публичный Wi-Fi", (
+        "☕ <b>Пользуетесь Wi-Fi в кафе и аэропорту?</b>\n\n"
+        "Открытая сеть означает, что трафик между вашим устройством и роутером могут перехватить. "
+        "Пароли, сообщения, данные карт — всё это идёт по воздуху.\n\n"
+        "VPN шифрует этот канал: перехватчик видит только нечитаемый поток данных.\n\n"
+        "🔐 Включите VPN один раз — и забудьте.\n"
+        "👉 @ZunooVPN_bot"
+    )),
+    "speed": ("⚡ Сколько скорости отнимает VPN", (
+        "⚡ <b>Сколько скорости отнимает VPN?</b>\n\n"
+        "У нас — почти нисколько.\n\n"
+        "Протокол VLESS Reality не тратит ресурс на лишние уровни: шифрование идёт «нативно», "
+        "как в обычном HTTPS.\n\n"
+        "📊 Наши замеры:\n"
+        "• стриминг в 4K — без буферизации\n"
+        "• загрузка файлов — полная скорость канала\n"
+        "• звонки и игры — стабильный пинг\n\n"
+        "👉 Проверьте сами: @ZunooVPN_bot"
+    )),
+    "tv": ("📺 VPN на телевизоре", (
+        "📺 <b>VPN на телевизоре — 3 минуты</b>\n\n"
+        "Android TV: поставьте <b>Hiddify</b> из магазина приложений → добавьте ключ из буфера.\n\n"
+        "Другие ТВ: если нужного приложения нет — подключите ТВ через роутер или используйте "
+        "компьютер как точку доступа.\n\n"
+        "🔑 Ключ один на все устройства тарифа — просто вставьте его ещё раз.\n"
+        "👉 @ZunooVPN_bot"
+    )),
+    "status": ("📡 Статус сервера (статичный)", (
         "📡 <b>Статус сервиса</b>\n\n"
         "🟢 Сервер работает штатно, подключение стабильное.\n"
         "⚡ Нагрузка в норме, скорость не режется.\n\n"
@@ -167,9 +233,16 @@ async def chat_info(bot: Bot) -> dict:
 
 
 # ── автоматический пост при сбое/восстановлении сервера ─────────────────────
+# доступность с прошлого «Статуса» (в памяти процесса) и дата последнего сбоя (в БД — переживает перезапуск)
+_avail: dict[str, int] = {"ok": 0, "total": 0, "outages": 0}
+_KV_LAST_OUTAGE = "last_outage_at"
+_KV_TRACKING_SINCE = "status_tracking_since"
+
+
 async def watch_loop(bot: Bot, interval: int = 60) -> None:
     """Раз в минуту смотрит, доступен ли VPN-сервер (данные берёт из семплера панели).
-    Пишет в канал только при смене состояния — спама не будет."""
+    Пишет в канал только при смене состояния — спама не будет. Попутно копит статистику доступности
+    для еженедельного поста «Статус сервера»."""
     prev = None
     while True:
         await asyncio.sleep(interval)
@@ -177,12 +250,120 @@ async def watch_loop(bot: Bot, interval: int = 60) -> None:
             ok = dashboard.last_server_ok()
             if ok is None:
                 continue
+            _avail["total"] += 1
+            _avail["ok"] += 1 if ok else 0
             if prev is not None and ok != prev:
                 import texts
                 if ok:
                     await post(bot, texts.t("ru", "ch_recovery"))
                 else:
+                    _avail["outages"] += 1
+                    try:
+                        db.kv_set(_KV_LAST_OUTAGE, db.iso(db.utcnow()))
+                    except Exception as e:  # noqa: BLE001
+                        log.warning("kv last_outage: %s", e)
                     await post(bot, texts.t("ru", "ch_outage"))
             prev = ok
         except Exception as e:
             log.warning("watch_loop: %s", e)
+
+
+# ── еженедельный автопост «Статус сервера» ──────────────────────────────────
+def _human_bytes(n) -> str:
+    n = float(n or 0)
+    for unit in ("Б", "КБ", "МБ", "ГБ", "ТБ"):
+        if abs(n) < 1024:
+            return f"{int(n)} {unit}" if unit == "Б" else f"{n:.1f} {unit}".replace(".", ",")
+        n /= 1024
+    return f"{n:.1f} ПБ"
+
+
+def status_text(st: dict) -> str:
+    """Текст поста по собранным метрикам (чистая функция — удобно для тестов). '' — сервер недоступен.
+    Формулировки нейтральные: цифры и факты, без ссылок и обещаний."""
+    if not st.get("ok"):
+        return ""
+    import texts
+    lines = [f"📡 <b>Статус {config.BRAND}</b>", ""]
+    avail = st.get("avail")
+    if avail and avail[1] >= 30:            # меньше 30 замеров (~полчаса) — цифра не показательна
+        pct = avail[0] * 100 / avail[1]
+        flag = "🟢" if pct >= 99 else ("🟡" if pct >= 95 else "🔴")
+        note = "сбоев не зафиксировано" if not st.get("outages") else f"сбоев: {st['outages']}"
+        lines.append(f"{flag} Доступность за неделю: <b>{pct:.1f} %</b> ({note})".replace(".", ","))
+    else:
+        lines.append("🟢 Доступность: <b>сервер на связи</b>")
+    d = st.get("days_without_outage")
+    if d is not None:
+        lines.append(f"⏱ Без сбоев: <b>{d} {texts.days_word('ru', d)}</b>")
+    if st.get("cpu") is not None:
+        lines.append(f"⚡ Загрузка процессора: <b>{float(st['cpu']):.1f} %</b>".replace(".", ","))
+    if st.get("mem_total"):
+        lines.append(f"💾 Память: <b>{_human_bytes(st['mem_used'])}</b> из {_human_bytes(st['mem_total'])}")
+    if st.get("online") is not None:
+        lines.append(f"👥 Сейчас онлайн: <b>{int(st['online'])}</b>")
+    if config.VPN_LOCATION:
+        lines.append(f"📍 Сервер: {config.VPN_LOCATION} · VLESS Reality")
+    lines += ["", "Всё работает штатно. Если у вас что-то не подключается — напишите нам в боте, отвечаем лично."]
+    return "\n".join(lines)
+
+
+async def collect_status() -> str:
+    """Снимок метрик с панели Marzban + счётчики доступности → текст поста ('' — сервер недоступен)."""
+    try:
+        v = await dashboard._vpn(full=False)
+    except Exception as e:  # noqa: BLE001
+        log.warning("collect_status: %s", e)
+        return ""
+    if not v.get("ok"):
+        return ""
+    now = db.utcnow()
+    tracking = db.kv_get(_KV_TRACKING_SINCE)
+    if not tracking:
+        db.kv_set(_KV_TRACKING_SINCE, db.iso(now))
+        tracking = db.iso(now)
+    since = db.parse(db.kv_get(_KV_LAST_OUTAGE) or tracking)
+    st = dict(ok=True,
+              avail=(_avail["ok"], _avail["total"]) if _avail["total"] else None,
+              outages=_avail["outages"],
+              days_without_outage=max(0, (now - since).days),
+              cpu=v.get("cpu"), mem_used=v.get("mem_used"), mem_total=v.get("mem_total"),
+              online=v.get("online"))
+    return status_text(st)
+
+
+def reset_avail() -> None:
+    _avail.update(ok=0, total=0, outages=0)
+
+
+async def status_loop(bot: Bot, weekday: int | None = None, hour: int | None = None) -> None:
+    """Публикует «Статус сервера» раз в неделю: по умолчанию понедельник 12:00 по DISPLAY_TZ (STATUS_WEEKDAY/STATUS_HOUR)."""
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    weekday = config.STATUS_WEEKDAY if weekday is None else weekday
+    hour = config.STATUS_HOUR if hour is None else hour
+    try:
+        tz = ZoneInfo(config.DISPLAY_TZ)
+    except Exception:  # noqa: BLE001 — нет базы часовых поясов — считаем по МСК
+        from datetime import timezone as _tz
+        tz = _tz(timedelta(hours=3))
+    while True:
+        try:
+            now = datetime.now(tz)
+            target = (now + timedelta(days=1)).replace(hour=hour, minute=0, second=0, microsecond=0)
+            while target.weekday() != weekday:
+                target += timedelta(days=1)
+            log.info("status_loop: следующий пост статуса %s", target.strftime("%d.%m.%Y %H:%M %Z"))
+            wait = (target - datetime.now(tz)).total_seconds()
+            while wait > 0:
+                await asyncio.sleep(min(wait, 3600))
+                wait -= 3600
+            text = await collect_status()
+            if text:
+                if await post(bot, text):
+                    reset_avail()
+            else:
+                log.warning("status_loop: сервер недоступен — статус не публикуем")
+        except Exception as e:  # noqa: BLE001
+            log.warning("status_loop: %s", e)
+            await asyncio.sleep(60)

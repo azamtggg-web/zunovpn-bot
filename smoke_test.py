@@ -88,5 +88,30 @@ for key in texts.T:
         texts.t(lng, key, uid=1, plan="p", devices=1, dw="x", expires="01.01.2030", days=1, dd="d", url="u",
                 host="h", oid=1, title="t", price="1", days_=1, dd_=1, status="s", n=1, n_paid=1, bonus="",
                 max=5, note="", badge="", save="", ptitle="pt", pdetails="pd", SUPPORT_CONTACT="@s", SUPPORT_HOURS="24/7",
-            gb=40, traffic="t", dev=1, rows="r")
+            gb=40, traffic="t", dev=1, rows="r", code="X")
 print("тексты: OK")
+
+print("\n=== промокоды ===")
+from datetime import timedelta
+assert db.create_promo("GIFT7", 7, 2, None, "тест") is True
+assert db.create_promo("GIFT7", 7) is False, "дубль"
+assert db.promo_error("gift 7", u.id) is None, "нормализация + валидность"
+assert db.promo_error("NOPE", u.id) == "not_found"
+db.promo_use("GIFT7", u.id, oid)
+assert db.promo_error("GIFT7", u.id) == "used", "повторное применение"
+assert db.get_promo("GIFT7")["uses"] == 1
+assert db.promo_error("GIFT7", 1000000002) is None
+db.promo_use("GIFT7", 1000000002, None)
+assert db.promo_error("GIFT7", 1000000003) == "exhausted", "лимит активаций"
+db.set_promo_active("GIFT7", False)
+assert db.promo_error("GIFT7", 1000000003) == "inactive"
+db.create_promo("OLD", 3, 0, db.iso(db.utcnow() - timedelta(days=1)))
+assert db.promo_error("OLD", 1000000003) == "expired"
+oid2 = db.create_order(u.id, "b30", 69)
+db.set_order_promo(oid2, "GIFT7", 7)
+o2 = db.get_order(oid2)
+print("заказ с промо:", o2["promo_code"], o2["promo_days"], "| строка:", screens.promo_line(lang, o2).strip())
+print(screens.manual_pay_screen(lang, o2))
+db.kv_set("k", "v")
+assert db.kv_get("k") == "v" and db.kv_get("nope", "d") == "d"
+print("промокоды: OK")

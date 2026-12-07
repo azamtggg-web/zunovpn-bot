@@ -22,5 +22,9 @@ ADMIN_CMDS = USER_CMDS + [
     BotCommand(command="grant", description="Выдать доступ вручную"),
     BotCommand(command="addadmin", description="Добавить админа"),
     BotCommand(command="broadcast", description="Рассылка"),
+    BotCommand(command="postready", description="Готовые посты в канал"),
+    BotCommand(command="statuspost", description="Статус сервера в канал"),
+    BotCommand(command="promos", description="Промокоды"),
+    BotCommand(command="delorder", description="Удалить заказ без ключа"),
     BotCommand(command="cancel", description="Отменить действие"),
 ]

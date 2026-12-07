@@ -6,7 +6,9 @@ from pathlib import Path
 
 from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramAPIError
-from aiogram.filters import BaseFilter, Command, CommandStart
+from aiogram.filters import BaseFilter, Command, CommandStart, StateFilter
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, ChatMemberUpdated, FSInputFile, Message, ReplyKeyboardRemove
 
 import channel
@@ -37,6 +39,29 @@ class NotBanned(BaseFilter):
 
 router.message.filter(NotBanned())
 router.callback_query.filter(NotBanned())
+
+_pending_promo: dict[int, str] = {}   # uid -> промокод, выбранный на карточке тарифа (до нажатия «Оплатить»)
+
+
+class PromoStates(StatesGroup):
+    enter = State()   # ждём от пользователя текст промокода
+
+
+def _promo_for(uid: int) -> tuple[str, int] | None:
+    """(код, дней) для карточки тарифа — если пользователь выбрал промокод и тот ещё существует."""
+    code = _pending_promo.get(uid)
+    p = db.get_promo(code) if code else None
+    return (code, int(p["days"])) if p else None
+
+
+def _attach_promo(uid: int, oid: int, code: str | None) -> None:
+    """Привязать промокод к только что созданному/найденному заказу. Недействительный — молча снять."""
+    code = db.normalize_promo(code) if code else None
+    p = db.get_promo(code) if code else None
+    if p and not db.promo_error(code, uid):
+        db.set_order_promo(oid, code, int(p["days"]))
+    else:
+        db.set_order_promo(oid, None, 0)
 
 
 def L(uid: int) -> str:
@@ -271,11 +296,40 @@ def _int(s: str) -> int | None:
         return None
 
 
+@router.message(StateFilter(PromoStates.enter), Command("cancel"))
+async def promo_cancel(m: Message, state: FSMContext, bot: Bot):
+    data = await state.get_data()
+    await state.clear()
+    await _back_to_plan(bot, m.from_user.id, L(m.from_user.id), data.get("plan_id"), data.get("card_msg_id"))
+
+
+@router.message(StateFilter(PromoStates.enter), F.text & ~F.text.startswith("/"))
+async def promo_got(m: Message, state: FSMContext, bot: Bot):
+    """Пользователь прислал промокод: проверяем и возвращаемся к карточке тарифа."""
+    uid, lang = m.from_user.id, L(m.from_user.id)
+    data = await state.get_data()
+    code = db.normalize_promo(m.text or "")
+    err = db.promo_error(code, uid)
+    if err:
+        return await m.answer(texts.t(lang, f"promo_bad_{err}"))
+    p = db.get_promo(code)
+    _pending_promo[uid] = code
+    await state.clear()
+    try:
+        await m.delete()   # код не остаётся в истории чата
+    except TelegramAPIError:
+        pass
+    await _back_to_plan(bot, uid, lang, data.get("plan_id"), data.get("card_msg_id"))
+    log.info("promo %s applied to pending by %s (+%s days)", code, uid, p["days"])
+
+
 @router.message(F.text & ~F.text.startswith("/"))
-async def msg_any(m: Message, bot: Bot):
+async def msg_any(m: Message, bot: Bot, state: FSMContext):
     """Любой текст от пользователя — обращение в поддержку: копируется админам (без публичного ника),
     админ отвечает кнопкой «✉️ Ответить», ответ приходит пользователю сюда же."""
     uid = m.from_user.id
+    if await state.get_state():   # пользователь отвечает на вопрос бота (промокод и т. п.) — это не поддержка
+        return
     if uid in config.ADMIN_IDS:
         return await m.answer(texts.ADMIN_TEXT_HINT, disable_web_page_preview=True)
     lang = L(uid)
@@ -320,6 +374,7 @@ async def cb_menu(cb: CallbackQuery, bot: Bot):
 _pending_buy: dict[int, str] = {}   # uid -> plan_id: что человек пытался оплатить, когда упёрся в подписку
 
 
+
 @router.callback_query(F.data == "chcheck")
 async def cb_chcheck(cb: CallbackQuery, bot: Bot):
     """«✅ Я подписался» — перепроверяем подписку на канал и возвращаем туда, где человек остановился."""
@@ -336,7 +391,8 @@ async def cb_chcheck(cb: CallbackQuery, bot: Bot):
             await bot.send_message(uid, texts.t(lang, "channel_back_to_pay"),
                                    disable_web_page_preview=True)
             await bot.send_message(uid, screens.plan_screen(lang, pid),
-                                   reply_markup=kb.plan_confirm(lang, pid), disable_web_page_preview=True)
+                                   reply_markup=kb.plan_confirm(lang, pid, _promo_for(uid)),
+                                   disable_web_page_preview=True)
         else:
             await send_main(bot, uid)
     else:
@@ -367,7 +423,7 @@ async def cb_plan(cb: CallbackQuery):
     lang = L(cb.from_user.id)
     if pid == DEVICE_ADDON_ID and not db.get_active_sub(cb.from_user.id):
         return await cb.answer(texts.t(lang, "no_sub_for_devices"), show_alert=True)
-    await edit(cb, screens.plan_screen(lang, pid), kb.plan_confirm(lang, pid))
+    await edit(cb, screens.plan_screen(lang, pid), kb.plan_confirm(lang, pid, _promo_for(cb.from_user.id)))
 
 
 @router.callback_query(F.data.startswith("buy:"))
@@ -386,9 +442,12 @@ async def cb_buy(cb: CallbackQuery, bot: Bot):
             return await cb.answer("Недоступно", show_alert=True)
         title, price = plan.title, plan.price
 
+    code = None if pid == DEVICE_ADDON_ID else _pending_promo.pop(uid, None)   # промокод — только для тарифов
+
     if ROLLY_ENABLED:
         order = db.find_open_order(uid, pid)
         oid = order["id"] if order else db.create_order(uid, pid, price, via="rollypay")
+        _attach_promo(uid, oid, code)
         order = db.get_order(oid)
         await cb.answer("…" if lang != "ru" else "Создаём платеж…")
         resp = await payments.create_payment(amount=price, order_id=f"{BRAND.lower()}-{oid}",
@@ -404,8 +463,59 @@ async def cb_buy(cb: CallbackQuery, bot: Bot):
 
     order = db.find_open_order(uid, pid)
     oid = order["id"] if order else db.create_order(uid, pid, price, via="manual")
+    _attach_promo(uid, oid, code)
     order = db.get_order(oid)
     await edit(cb, screens.manual_pay_screen(lang, order), kb.manual_pay(lang, oid))
+
+
+# ── промокод на карточке тарифа ──
+async def _back_to_plan(bot: Bot, uid: int, lang: str, pid: str | None, msg_id: int | None) -> None:
+    """Вернуть карточку тарифа (с учётом выбранного промокода) вместо вопроса про промокод."""
+    if not pid or pid not in PLAN_BY_ID:
+        return await send_main(bot, uid)
+    markup = kb.plan_confirm(lang, pid, _promo_for(uid))
+    if msg_id:
+        try:
+            return await bot.edit_message_text(screens.plan_screen(lang, pid), chat_id=uid, message_id=msg_id,
+                                               reply_markup=markup, disable_web_page_preview=True)
+        except TelegramAPIError:
+            pass
+    await bot.send_message(uid, screens.plan_screen(lang, pid), reply_markup=markup, disable_web_page_preview=True)
+
+
+@router.callback_query(F.data.startswith("promo:ask:"))
+async def cb_promo_ask(cb: CallbackQuery, state: FSMContext):
+    """«🏷 Промокод» на карточке тарифа → просим прислать код сообщением."""
+    uid, lang = cb.from_user.id, L(cb.from_user.id)
+    pid = cb.data.split(":", 2)[2]
+    if pid not in PLAN_BY_ID:
+        return await cb.answer()
+    await state.set_state(PromoStates.enter)
+    await state.update_data(plan_id=pid, card_msg_id=cb.message.message_id)
+    await edit(cb, texts.t(lang, "promo_enter_prompt"), kb.promo_enter(lang))
+
+
+@router.callback_query(F.data.startswith("promo:clear:"))
+async def cb_promo_clear(cb: CallbackQuery):
+    """Кнопка с уже выбранным промокодом — нажатие убирает его."""
+    uid, lang = cb.from_user.id, L(cb.from_user.id)
+    pid = cb.data.split(":", 2)[2]
+    _pending_promo.pop(uid, None)
+    try:
+        await cb.message.edit_text(screens.plan_screen(lang, pid), reply_markup=kb.plan_confirm(lang, pid, None),
+                                   disable_web_page_preview=True)
+    except Exception:  # noqa: BLE001
+        pass
+    await cb.answer(texts.t(lang, "promo_cleared"))
+
+
+@router.callback_query(F.data == "promo:cancel", StateFilter(PromoStates.enter))
+async def cb_promo_cancel(cb: CallbackQuery, state: FSMContext, bot: Bot):
+    data = await state.get_data()
+    await state.clear()
+    await _back_to_plan(bot, cb.from_user.id, L(cb.from_user.id), data.get("plan_id"), data.get("card_msg_id"))
+
+
 
 
 @router.callback_query(F.data.startswith("check:"))

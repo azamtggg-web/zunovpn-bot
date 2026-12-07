@@ -149,15 +149,31 @@ def tier_durations(lang: str, tier_id: str) -> InlineKeyboardMarkup:
     return mk(rows)
 
 
-def plan_confirm(lang: str, plan_id: str) -> InlineKeyboardMarkup:
+def plan_confirm(lang: str, plan_id: str, promo: tuple[str, int] | None = None) -> InlineKeyboardMarkup:
+    """Карточка тарифа: «Оплатить» + (для тарифов) кнопка промокода, условия оферты, «назад».
+    promo=(код, дней) — промокод уже выбран: кнопка показывает его и позволяет убрать."""
     # «Добавить устройство» (dev1) — не тариф, а услуга: берём её цену отдельно
     price = DEVICE_ADDON_PRICE if plan_id == DEVICE_ADDON_ID else PLAN_BY_ID[plan_id].price
     pay_txt = f"💳 Оплатить {money(price)}" if lang == "ru" else f"💳 Pay {money(price)}"
     back_txt = "← Назад к тарифам" if lang == "ru" else "← Back to plans"
     terms_txt = "📄 Условия оферты" if lang == "ru" else "📄 Terms of Service"
     back_data = "plans" if plan_id == DEVICE_ADDON_ID else f"tier:{TIER_BY_PLAN[plan_id].id}"
-    return mk([[ib(pay_txt, f"buy:{plan_id}", "primary")],
-               [InlineKeyboardButton(text=terms_txt, url=legal.doc_url("offer"))], [ib(back_txt, back_data)]])
+    rows = [[ib(pay_txt, f"buy:{plan_id}", "primary")]]
+    if config.PROMO_ENABLED and plan_id != DEVICE_ADDON_ID:
+        if promo:
+            code, days = promo
+            rows.append([ib(t(lang, "promo_btn_set", code=code, days=days, dd=days_word(lang, days)),
+                            f"promo:clear:{plan_id}")])
+        else:
+            rows.append([ib(t(lang, "promo_btn"), f"promo:ask:{plan_id}")])
+    rows.append([InlineKeyboardButton(text=terms_txt, url=legal.doc_url("offer"))])
+    rows.append([ib(back_txt, back_data)])
+    return mk(rows)
+
+
+def promo_enter(lang: str) -> InlineKeyboardMarkup:
+    """Под вопросом «отправьте промокод»: только «Отмена» (возврат к карточке тарифа)."""
+    return mk([[ib(t(lang, "promo_cancel_prompt"), "promo:cancel", "danger")]])
 
 
 def pay_url(lang: str, order_id: int, url: str, amount: int) -> InlineKeyboardMarkup:

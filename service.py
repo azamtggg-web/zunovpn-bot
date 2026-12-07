@@ -11,7 +11,7 @@ import keyboards as kb
 import marzban
 import screens
 import texts
-from config import ADMIN_IDS, DEVICES_MAX, DEVICE_ADDON_ID, GB, PLAN_BY_ID, PLANS, REFERRAL_BONUS_DAYS, TIER_BY_PLAN, plan_data_limit_gb, plan_devices
+from config import ADMIN_IDS, DEVICES_MAX, DEVICE_ADDON_ID, GB, PLAN_BY_ID, PLANS, PROMO_ENABLED, REFERRAL_BONUS_DAYS, REFERRAL_INVITEE_BONUS_DAYS, TIER_BY_PLAN, plan_data_limit_gb, plan_devices
 
 log = logging.getLogger("service")
 
@@ -40,10 +40,16 @@ def order_brief(order, via: str | None = None) -> str:
     if u and u["ref_by"]:
         referrer = db.get_user(u["ref_by"])
         ref = f"\n👥 Привёл: {screens.user_tag(referrer)} (id <code>{u['ref_by']}</code>)"
+    promo = ""
+    try:
+        if order["promo_code"]:
+            promo = f"\n🏷 Промокод <code>{order['promo_code']}</code>: +{int(order['promo_days'] or 0)} дн. к подписке"
+    except (IndexError, KeyError):
+        pass
     return (f"🛒 <b>Заказ #{order['id']}</b> — {kb.money(order['amount'])}\n"
             f"👤 {screens.user_tag(u)} (id <code>{order['user_id']}</code>)\n"
             f"📦 {screens.plan_title(order['plan_id'], 'ru')}"
-            f"{' · ' + via if via else ''}{ref}")
+            f"{' · ' + via if via else ''}{ref}{promo}")
 
 
 async def on_manual_paid(bot: Bot, order_id: int) -> None:
@@ -116,6 +122,22 @@ async def deliver_key(bot: Bot, uid: int, lang: str, sub) -> None:
             await bot.send_message(uid, f"<code>{sub['key_text']}</code>")
 
 
+def _order_promo(uid: int, order_id: int | None) -> tuple[str | None, int]:
+    """(код, бонусные дни) из заказа — если промокоды включены и этот пользователь код ещё не активировал."""
+    if not order_id or not PROMO_ENABLED:
+        return None, 0
+    o = db.get_order(order_id)
+    if not o:
+        return None, 0
+    try:
+        code, days = o["promo_code"], int(o["promo_days"] or 0)
+    except (IndexError, KeyError):
+        return None, 0
+    if not code or days <= 0 or db.promo_redeemed(code, uid):
+        return None, 0
+    return code, days
+
+
 async def issue_key(bot: Bot, *, uid: int, plan_id: str, order_id: int | None,
                     key_text: str | None, key_file_id: str | None, admin_id: int) -> None:
     """Записывает/продлевает подписку, отправляет ключ клиенту, закрывает заказ, начисляет реферальный бонус."""
@@ -130,12 +152,19 @@ async def issue_key(bot: Bot, *, uid: int, plan_id: str, order_id: int | None,
     if cur:
         addons = max(0, cur["devices"] - plan_devices(cur["plan_id"]))
         new_dev = min(DEVICES_MAX, new_dev + addons)
-    sub = db.create_or_extend_sub(uid, plan.id, plan.days, new_dev, order_id, key_text, key_file_id)
+    # промокод из заказа: бонусные дни прибавляем к сроку сразу (цена заказа не меняется)
+    promo_code, promo_days = _order_promo(uid, order_id)
+    sub = db.create_or_extend_sub(uid, plan.id, plan.days + promo_days, new_dev, order_id, key_text, key_file_id)
     if order_id:
         db.set_order_status(order_id, "issued", admin_id)
+    if promo_code:
+        db.promo_use(promo_code, uid, order_id)
     if marzban.enabled() and not key_file_id and not key_text:
         sub = await _panel_provision(uid, sub)
     await deliver_key(bot, uid, lang, sub)
+    if promo_code:
+        await safe_send(bot, uid, texts.t(lang, "promo_applied", code=promo_code, days=promo_days,
+                                         dd=texts.days_word(lang, promo_days)))
     # подписка оформлена → сразу показываем главное меню с открытыми разделами
     try:
         await bot.send_message(uid, screens.main_screen(uid, lang), reply_markup=kb.main_inline(lang, uid),
@@ -180,10 +209,29 @@ async def _panel_provision(uid: int, sub):
 
 
 async def _referral_bonus(bot: Bot, uid: int, order_id: int | None, plan_id: str) -> None:
-    if not order_id or REFERRAL_BONUS_DAYS <= 0:
+    """Бонусы после выдачи ключа. Приглашённому — +REFERRAL_INVITEE_BONUS_DAYS к первой оплаченной подписке (один раз);
+    пригласившему — +REFERRAL_BONUS_DAYS за каждую покупку друга, если у самого пригласившего есть активная
+    подписка (иначе — уведомление админам с подсказкой /grant)."""
+    if not order_id:
         return
     u = db.get_user(uid)
     if not (u and u["ref_by"] and u["ref_by"] != uid):
+        return
+    lang = db.get_lang(uid)
+    # 1) приглашённому — один раз, при первой оплате по реферальной ссылке
+    if REFERRAL_INVITEE_BONUS_DAYS > 0 and not db.kv_get(f"ref_invitee:{uid}") and db.get_active_sub(uid):
+        db.add_days(uid, REFERRAL_INVITEE_BONUS_DAYS)
+        db.kv_set(f"ref_invitee:{uid}", db.iso(db.utcnow()))
+        sub = db.get_active_sub(uid)
+        try:
+            await marzban.sync_expire(uid, sub["expires_at"])
+        except Exception as e:  # noqa: BLE001
+            log.warning("invitee sync_expire: %s", e)
+        await safe_send(bot, uid, texts.t(lang, "ref_invitee_bonus", days=REFERRAL_INVITEE_BONUS_DAYS,
+                                         dd=texts.days_word(lang, REFERRAL_INVITEE_BONUS_DAYS),
+                                         expires=screens.fmt_date(sub["expires_at"])))
+    # 2) пригласившему
+    if REFERRAL_BONUS_DAYS <= 0:
         return
     if db.get_active_sub(u["ref_by"]):
         db.add_days(u["ref_by"], REFERRAL_BONUS_DAYS)
