@@ -11,7 +11,7 @@ import keyboards as kb
 import marzban
 import screens
 import texts
-from config import ADMIN_IDS, DEVICES_DEFAULT, DEVICES_MAX, DEVICE_ADDON_ID, GB, PLAN_BY_ID, PLANS, REFERRAL_BONUS_DAYS, TIER_BY_PLAN
+from config import ADMIN_IDS, DEVICES_MAX, DEVICE_ADDON_ID, GB, PLAN_BY_ID, PLANS, REFERRAL_BONUS_DAYS, TIER_BY_PLAN, plan_devices
 
 log = logging.getLogger("service")
 
@@ -124,7 +124,13 @@ async def issue_key(bot: Bot, *, uid: int, plan_id: str, order_id: int | None,
         plan = PLANS[0]
         log.warning("issue_key: неизвестный план %r, выдан %s", plan_id, plan.id)
     lang = db.get_lang(uid)
-    sub = db.create_or_extend_sub(uid, plan.id, plan.days, DEVICES_DEFAULT, order_id, key_text, key_file_id)
+    # устройств — сколько положено уровню тарифа; докупленные ранее сохраняются при продлении/смене уровня
+    new_dev = plan_devices(plan.id)
+    cur = db.get_active_sub(uid)
+    if cur:
+        addons = max(0, cur["devices"] - plan_devices(cur["plan_id"]))
+        new_dev = min(DEVICES_MAX, new_dev + addons)
+    sub = db.create_or_extend_sub(uid, plan.id, plan.days, new_dev, order_id, key_text, key_file_id)
     if order_id:
         db.set_order_status(order_id, "issued", admin_id)
     if marzban.enabled() and not key_file_id and not key_text:

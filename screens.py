@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 import db
 import keyboards as kb
 from config import BRAND, CABINET_URL, DEVICES_DEFAULT, DEVICES_MAX, DEVICE_ADDON_PRICE, DEVICE_ADDON_ID, \
-    PLAN_TITLE_EN, DISPLAY_TZ, PLAN_BY_ID, REFERRAL_BONUS_DAYS, TIERS, TIER_BY_PLAN
+    PLAN_TITLE_EN, DISPLAY_TZ, PLAN_BY_ID, REFERRAL_BONUS_DAYS, TIERS, TIER_BY_PLAN, plan_devices
 from texts import days_word, devices_word, t
 
 _TZ = ZoneInfo(DISPLAY_TZ)
@@ -129,12 +129,13 @@ def plans_screen(lang: str) -> str:
 def tier_screen(lang: str, tier_id: str) -> str:
     """Шаг 2: описание уровня + выбор срока."""
     k = "tier_basic" if tier_id == "basic" else "tier_premium"
-    gb = TIERS["basic" if tier_id == "basic" else "premium"].data_limit_gb
+    tier = TIERS["basic" if tier_id == "basic" else "premium"]
     return "\n".join([
         t(lang, f"{k}_title"), "",
         t(lang, f"{k}_feat1"),
-        t(lang, f"{k}_feat2", gb=gb),
+        t(lang, f"{k}_feat2", gb=tier.data_limit_gb),
         t(lang, f"{k}_feat3"),
+        t(lang, "tier_devices", dev=tier.devices, max=DEVICES_MAX),
         "",
         t(lang, "tier_choose"),
     ])
@@ -158,7 +159,7 @@ def _plan_screen_raw(lang: str, plan_id: str) -> str:
     traffic = t(lang, "traffic_limited", gb=tier.data_limit_gb) if tier and tier.data_limit_gb \
         else t(lang, "traffic_unlimited")
     return t(lang, "plan_view", badge=f"{p.badge} " if p.badge else "", title=plan_title(plan_id, lang), days=p.days,
-             dd=days_word(lang, p.days), devices=DEVICES_DEFAULT, traffic=traffic, save=save, price=kb.money(p.price))
+             dd=days_word(lang, p.days), devices=plan_devices(plan_id), traffic=traffic, save=save, price=kb.money(p.price))
 
 
 def pay_url_screen(lang: str, order) -> str:

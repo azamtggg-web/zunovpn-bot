@@ -71,8 +71,6 @@ async def send_key(bot: Bot, chat_id: int, uid: int, lang: str) -> None:
 async def send_main(bot: Bot, uid: int, chat_id: int | None = None, remove_kb: bool = False) -> None:
     """Главный экран как в референсе: одна карточка статуса (ключ внутри неё) с кнопками внутри сообщения."""
     lang = L(uid)
-    if not await channel.require(bot, uid, lang):   # обязательная подписка на канал
-        return
     chat_id = chat_id or uid
     if remove_kb:
         await remove_reply_kb(bot, chat_id)
@@ -315,8 +313,6 @@ async def cb_start(cb: CallbackQuery, bot: Bot):
 @router.callback_query(F.data == "menu")
 async def cb_menu(cb: CallbackQuery, bot: Bot):
     lang = L(cb.from_user.id)
-    if not await channel.require(bot, cb.from_user.id, lang):
-        return await cb.answer()
     # редактируем текущее сообщение до карточки статуса (ключ — внутри карточки) с кнопками
     await edit(cb, screens.main_screen(cb.from_user.id, lang), kb.main_inline(lang, cb.from_user.id))
 
@@ -339,9 +335,8 @@ async def cb_chcheck(cb: CallbackQuery, bot: Bot):
 
 @router.callback_query(F.data == "plans")
 async def cb_plans(cb: CallbackQuery, bot: Bot):
+    # цены и описание тарифов открыты всем — подписка на канал требуется только на шаге оплаты
     lang = L(cb.from_user.id)
-    if not await channel.require(bot, cb.from_user.id, lang, force=True):
-        return await cb.answer()
     await edit(cb, screens.plans_screen(lang), kb.plans(lang))
 
 

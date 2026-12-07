@@ -35,7 +35,7 @@ T = {
     "plan_line": {"ru": "✨ Тариф «{plan}» · {devices} {dw}", "en": "✨ {plan} plan · {devices} {dw}"},
     "expiry_line": {"ru": "📅 До <b>{expires}</b> · осталось {days} {dd}", "en": "📅 Until <b>{expires}</b> · {days} {dd} left"},
     "note_active": {"ru": "🔁 Продли заранее — доступ не прервётся", "en": "🔁 Renew in advance — no interruption"},
-    "note_none": {"ru": f"✨ Безлимитный трафик · до {DEVICES_DEFAULT} устройств · высокая скорость", "en": f"✨ Unlimited traffic · up to {DEVICES_DEFAULT} devices · high speed"},
+    "note_none": {"ru": "✨ Безлимитный трафик · высокая скорость", "en": "✨ Unlimited traffic · high speed"},
     "support_line": {"ru": "🛟 Поддержка {SUPPORT_HOURS}", "en": "🛟 Support {SUPPORT_HOURS}"},
     "cabinet_line": {"ru": "🌐 Личный кабинет: <a href=\"{url}\">{host}</a> ↗",
                      "en": "🌐 Dashboard: <a href=\"{url}\">{host}</a> ↗"},
@@ -47,7 +47,7 @@ T = {
     "intro_try": {"ru": "🚀 Попробуйте {BRAND}!", "en": "🚀 Try {BRAND}!"},
     "intro_feat1": {"ru": "🌍 Безлимитный трафик и высокая скорость", "en": "🌍 Unlimited traffic and high speed"},
     "intro_feat2": {"ru": "💻 Windows, Android, iOS и другие платформы", "en": "💻 Windows, Android, iOS and other platforms"},
-    "intro_feat3": {"ru": "🔑 Один ключ — до {devices} устройств", "en": "🔑 One key — up to {devices} devices"},
+    "intro_feat3": {"ru": "🔑 Один ключ — на все ваши устройства", "en": "🔑 One key — for all your devices"},
     "intro_support": {"ru": "🛟 Поддержка {SUPPORT_HOURS}", "en": "🛟 Support {SUPPORT_HOURS}"},
     # ── оплата ──
     "plans_title": {"ru": "⚡ <b>Покупка подписки {BRAND}</b>", "en": "⚡ <b>Get {BRAND} subscription</b>"},
@@ -65,6 +65,8 @@ T = {
     "tier_premium_feat1": {"ru": "♾ Безлимит без дневного лимита", "en": "♾ Unlimited, no daily cap"},
     "tier_premium_feat2": {"ru": "🚀 Максимальная скорость на сервере", "en": "🚀 Maximum server speed"},
     "tier_premium_feat3": {"ru": "🎧 YouTube, TikTok, Telegram — без лагов", "en": "🎧 YouTube, TikTok, Telegram — no lag"},
+    "tier_devices": {"ru": "📱 Устройств в тарифе: <b>{dev}</b> (можно докупить до {max})",
+                     "en": "📱 Devices included: <b>{dev}</b> (up to {max} can be added)"},
     "tier_choose": {"ru": "⬇️ <b>Выберите срок подписки:</b>", "en": "⬇️ <b>Choose your subscription period:</b>"},
     "channel_gate": {
         "ru": ("📢 <b>Подпишитесь на наш канал</b>\n\n"
@@ -104,7 +106,7 @@ T = {
     "plans_quote": {"ru": "<b>Безлимитный трафик в каждом пакете. Ты выбираешь только срок и количество устройств.</b>",
                     "en": "<b>Unlimited traffic in every plan. You only choose the period and the number of devices.</b>"},
     "plans_feat1": {"ru": "🚀 Безлимитный трафик и высокая скорость.", "en": "🚀 Unlimited traffic and high speed."},
-    "plans_feat2": {"ru": "💻 До {DEVICES_DEFAULT} устройств — ключ один на все.", "en": "💻 Up to {DEVICES_DEFAULT} devices — one key for all."},
+    "plans_feat2": {"ru": "📱 Устройства: 1 на «Базовой», до 3 на «Premium» — ключ один на все.", "en": "📱 Devices: 1 on Basic, up to 3 on Premium — one key for all."},
     "plans_feat3": {"ru": "🌍 Работает на всех устройствах: телефон, ноутбук, ТВ.", "en": "🌍 Works on every device: phone, laptop, TV."},
     "plan_from": {"ru": "от {price}", "en": "from {price}"},
     "plan_view": {
@@ -236,12 +238,12 @@ T = {
         "ru": (f"🌴 <b>О сервисе {BRAND}</b>\n\n> ⚡ <b>Высокая скорость</b> и стабильное соединение без ограничений по трафику.\n"
                f"> 🔒 <b>Современное шифрование</b> - ваши данные под защитой.\n"
                f"> 📲 Работает на <b>iOS, Android, Windows, macOS</b> и роутерах.\n"
-               f"> 🔄 Один ключ - до <b>{DEVICES_DEFAULT} устройств</b> одновременно, можно докупить.\n"
+               f"> 🔄 Устройств в тарифе: <b>1 на «Базовой» и 3 на «Premium»</b>, можно докупить.\n"
                f"> 🛟 Поддержка отвечает лично, без ботов-автоответов.\n> 📄 Работаем по публичной оферте: условия и политика конфиденциальности — кнопки под этим текстом.\n\n⭐ <b>{BRAND}</b> - включил и пользуешься."),
         "en": (f"🌴 <b>About {BRAND}</b>\n\n> ⚡ <b>High speed</b> and a stable connection with unlimited traffic.\n"
                f"> 🔒 <b>Modern encryption</b> — your data stays protected.\n"
                f"> 📲 Works on <b>iOS, Android, Windows, macOS</b> and routers.\n"
-               f"> 🔄 One key — up to <b>{DEVICES_DEFAULT} devices</b> at once, more can be added.\n"
+               f"> 🔄 Devices included: <b>1 on Basic, 3 on Premium</b>, more can be added.\n"
                f"> 🛟 Real human support, no auto-replies.\n> 📄 We operate under public Terms of Service; documents — buttons below this text.\n\n⭐ <b>{BRAND}</b> — connect and forget."),
     },
     "devices": {

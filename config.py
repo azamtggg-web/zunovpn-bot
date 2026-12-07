@@ -119,36 +119,17 @@ class Plan:
     price: int
     note: str = ""
     badge: str = ""
-    tier: str = ""          # "basic" | "premium" — уровень подписки (лимит трафика)
+    tier: str = ""          # "basic" | "premium" — уровень подписки (лимит трафика и число устройств)
 
 
 @dataclass(frozen=True)
 class Tier:
-    """Уровень подписки: дневной лимит трафика (0 — безлимит) и способ его сброса."""
+    """Уровень подписки: дневной лимит трафика (0 — безлимит), способ его сброса и число устройств."""
     id: str
     emoji: str
     data_limit_gb: int
     reset_strategy: str     # day | no_reset (значения Marzban)
-    tier: str = ""          # "basic" | "premium" — уровень подписки (лимит трафика)
-
-
-@dataclass(frozen=True)
-class Tier:
-    """Уровень подписки: дневной лимит трафика (0 — безлимит) и способ его сброса."""
-    id: str
-    emoji: str
-    data_limit_gb: int
-    reset_strategy: str     # day | no_reset (значения Marzban)
-    tier: str = ""          # "basic" | "premium" — уровень подписки (лимит трафика)
-
-
-@dataclass(frozen=True)
-class Tier:
-    """Уровень подписки: дневной лимит трафика (0 — безлимит) и способ его сброса."""
-    id: str
-    emoji: str
-    data_limit_gb: int
-    reset_strategy: str     # day | no_reset (значения Marzban)
+    devices: int = 3        # сколько устройств входит в этот уровень
 
 
 # ── Тарифы: меняйте цены/сроки прямо здесь ──
@@ -164,12 +145,18 @@ PLAN_TITLE_EN = {"b30": "Basic · 30 days", "b60": "Basic · 60 days", "b90": "B
                  "p30": "Premium · 30 days", "p60": "Premium · 60 days", "p90": "Premium · 90 days"}
 PLAN_BY_ID = {p.id: p for p in PLANS}
 
-# ── Уровни подписки: лимит трафика, который реально выставляется в панели Marzban ──
+# ── Уровни подписки: лимит трафика и число устройств (реально выставляются в панели Marzban) ──
 TIERS = {
-    "basic": Tier("basic", "⚡", 40, "day"),        # 40 ГБ в сутки, сброс в полночь
-    "premium": Tier("premium", "⭐", 0, "no_reset"),  # без ограничений
+    "basic": Tier("basic", "⚡", 40, "day", devices=1),          # 40 ГБ в сутки · 1 устройство
+    "premium": Tier("premium", "⭐", 0, "no_reset", devices=3),  # без ограничений · 3 устройства
 }
 TIER_BY_PLAN = {p.id: TIERS[p.tier] for p in PLANS if p.tier}
+
+
+def plan_devices(plan_id: str) -> int:
+    """Сколько устройств входит в тариф (определяется его уровнем)."""
+    t = TIER_BY_PLAN.get(plan_id)
+    return t.devices if t else DEVICES_DEFAULT
 GB = 1024 ** 3
 
 # ── юридические документы (оферта, политика конфиденциальности) ──
