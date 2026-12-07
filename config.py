@@ -178,7 +178,8 @@ LEGAL_OPERATOR = _env("LEGAL_OPERATOR", BRAND)                        # кто �
 LEGAL_BOT = _env("LEGAL_BOT", "ZunooVPN_bot").lstrip("@")             # контакт в документах: бот поддержки
 LEGAL_EMAIL = _env("LEGAL_EMAIL")                                      # доп. контакт (необязательно)
 LEGAL_VERSION = _env("LEGAL_VERSION", "1.0")                           # редакция документов: при изменении текста поднять
-GATE_WITHOUT_SUB = _env("GATE_WITHOUT_SUB", "1") == "1"              # 1 — без активной подписки разделы закрыты (0 — всё открыто)
+REQUIRE_CHANNEL_SUB = _env("REQUIRE_CHANNEL_SUB", "1") == "1"      # 1 — бот работает только после подписки на канал
+GATE_WITHOUT_SUB = _env("GATE_WITHOUT_SUB", "0") == "1"              # 1 — без активной подписки разделы закрыты (0 — всё открыто)
 MENU_LAYOUT = _env("MENU_LAYOUT", "napx")                         # napx (как в референсе) | full (все кнопки в главном меню)
 CHANNEL_ID = _env("CHANNEL_ID")                                     # ID канала для автопостов (-100… или @username); пусто = выключено
 CHANNEL_LINK = _env("CHANNEL_LINK")                                 # публичная ссылка t.me/… для кнопки в боте

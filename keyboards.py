@@ -50,6 +50,16 @@ def buy_inline(lang: str) -> InlineKeyboardMarkup:
     return mk([[ib(LABELS[lang]["buy"], "plans", "primary")]])
 
 
+def channel_gate(lang: str) -> InlineKeyboardMarkup:
+    """Экран обязательной подписки на канал: ссылка + кнопка перепроверки."""
+    import channel
+    rows = []
+    if channel.link():
+        rows.append([InlineKeyboardButton(text=t(lang, "channel_sub_btn"), url=channel.link())])
+    rows.append([ib(t(lang, "channel_check_btn"), "chcheck", "primary")])
+    return mk(rows)
+
+
 def main_inline(lang: str, uid: int | None = None) -> InlineKeyboardMarkup:
     """Главное меню как в референсе: широкая «Купить подписку» + сетка 2×2 (Устройства/Пригласить,
     Поддержка/Подключиться, О сервисе/Язык). Документы — внутри «О сервисе». MENU_LAYOUT=full — прежний вариант.

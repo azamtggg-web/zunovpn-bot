@@ -73,7 +73,8 @@ def init() -> None:
         # миграции для уже существующей базы
         for stmt in ("ALTER TABLE users ADD COLUMN lang TEXT NOT NULL DEFAULT 'ru'",
                       "ALTER TABLE users ADD COLUMN consent_at TEXT",
-                      "ALTER TABLE users ADD COLUMN doc_version TEXT",):
+                      "ALTER TABLE users ADD COLUMN doc_version TEXT",
+                      "ALTER TABLE users ADD COLUMN channel_ok INTEGER NOT NULL DEFAULT 0",):
             try:
                 _conn.execute(stmt)
             except sqlite3.OperationalError:
@@ -115,6 +116,15 @@ def _all(sql: str, *args):
 
 
 # ── пользователи ──
+def get_channel_ok(uid: int) -> bool:
+    r = _one("SELECT channel_ok FROM users WHERE id=?", uid)
+    return bool(r and r["channel_ok"])
+
+
+def set_channel_ok(uid: int, value: bool = True) -> None:
+    _q("UPDATE users SET channel_ok=? WHERE id=?", 1 if value else 0, uid)
+
+
 def get_consent(uid: int):
     """(consent_at, doc_version) — когда пользователь принял документы и в какой редакции; None, если ещё не принял."""
     row = _one("SELECT consent_at, doc_version FROM users WHERE id=?", uid)

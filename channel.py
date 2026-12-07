@@ -13,6 +13,7 @@ from aiogram.exceptions import TelegramAPIError
 
 import config
 import dashboard
+import db
 
 log = logging.getLogger("channel")
 
@@ -107,6 +108,43 @@ async def copy(bot: Bot, from_chat_id: int, message_id: int) -> bool:
     except TelegramAPIError as e:
         log.warning("channel copy failed: %s", e)
         return False
+
+
+async def is_subscribed(bot: Bot, uid: int) -> bool:
+    """Подписан ли пользователь на канал. При ошибке API — True (fail-open), чтобы не запереть людей."""
+    if not enabled():
+        return True
+    try:
+        m = await bot.get_chat_member(config.CHANNEL_ID, uid)
+    except TelegramAPIError as e:
+        msg = str(e)
+        if "member not found" in msg.lower() or "user not found" in msg.lower():
+            return False
+        log.warning("getChatMember %s: %s", uid, msg)
+        return True
+    return m.status in ("member", "administrator", "creator")
+
+
+async def send_gate(bot: Bot, uid: int, lang: str) -> None:
+    """Показать экран «подпишитесь на канал»."""
+    import keyboards as kb
+    import texts
+    await bot.send_message(uid, texts.t(lang, "channel_gate"), reply_markup=kb.channel_gate(lang),
+                           disable_web_page_preview=True)
+
+
+async def require(bot: Bot, uid: int, lang: str) -> bool:
+    """True — можно работать с ботом. Иначе показывает экран подписки и возвращает False.
+    Админы проходят всегда; подписка запоминается в БД, чтобы не дёргать API на каждом сообщении."""
+    if not config.REQUIRE_CHANNEL_SUB or not enabled() or uid in config.ADMIN_IDS:
+        return True
+    if db.get_channel_ok(uid):
+        return True
+    if await is_subscribed(bot, uid):
+        db.set_channel_ok(uid, True)
+        return True
+    await send_gate(bot, uid, lang)
+    return False
 
 
 async def chat_info(bot: Bot) -> dict:

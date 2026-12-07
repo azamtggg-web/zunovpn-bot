@@ -66,6 +66,22 @@ T = {
     "tier_premium_feat2": {"ru": "🚀 Максимальная скорость на сервере", "en": "🚀 Maximum server speed"},
     "tier_premium_feat3": {"ru": "🎧 YouTube, TikTok, Telegram — без лагов", "en": "🎧 YouTube, TikTok, Telegram — no lag"},
     "tier_choose": {"ru": "⬇️ <b>Выберите срок подписки:</b>", "en": "⬇️ <b>Choose your subscription period:</b>"},
+    "channel_gate": {
+        "ru": ("📢 <b>Подпишитесь на наш канал</b>\n\n"
+               "Это обязательное условие работы бота — там публикуются новости сервиса, акции "
+               "и статус серверов.\n\n"
+               "1️⃣ Нажмите «📢 Подписаться» ниже\n"
+               "2️⃣ Вернитесь сюда и нажмите «✅ Я подписался»"),
+        "en": ("📢 <b>Subscribe to our channel</b>\n\n"
+               "It's required to use the bot — service news, promos and server status are posted there.\n\n"
+               "1️⃣ Tap “📢 Subscribe” below\n"
+               "2️⃣ Come back and tap “✅ I subscribed”"),
+    },
+    "channel_sub_btn": {"ru": "📢 Подписаться", "en": "📢 Subscribe"},
+    "channel_check_btn": {"ru": "✅ Я подписался", "en": "✅ I subscribed"},
+    "channel_still": {"ru": "Пока не вижу подписки. Нажмите «📢 Подписаться», затем вернитесь и попробуйте снова.",
+                      "en": "I don't see your subscription yet. Tap “Subscribe”, then come back and try again."},
+    "channel_thanks": {"ru": "🎉 Спасибо! Все разделы открыты.", "en": "🎉 Thanks! All sections unlocked."},
     "need_sub_alert": {"ru": "🔒 Раздел доступен при активной подписке", "en": "🔒 This section requires an active subscription"},
     "need_sub": {
         "ru": ("🔒 <b>Раздел доступен при активной подписке</b>\n\n"

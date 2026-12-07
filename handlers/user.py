@@ -9,6 +9,7 @@ from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import BaseFilter, Command, CommandStart
 from aiogram.types import CallbackQuery, ChatMemberUpdated, FSInputFile, Message, ReplyKeyboardRemove
 
+import channel
 import config
 import db
 import keyboards as kb
@@ -70,6 +71,8 @@ async def send_key(bot: Bot, chat_id: int, uid: int, lang: str) -> None:
 async def send_main(bot: Bot, uid: int, chat_id: int | None = None, remove_kb: bool = False) -> None:
     """Главный экран как в референсе: одна карточка статуса (ключ внутри неё) с кнопками внутри сообщения."""
     lang = L(uid)
+    if not await channel.require(bot, uid, lang):   # обязательная подписка на канал
+        return
     chat_id = chat_id or uid
     if remove_kb:
         await remove_reply_kb(bot, chat_id)
@@ -312,13 +315,34 @@ async def cb_start(cb: CallbackQuery, bot: Bot):
 @router.callback_query(F.data == "menu")
 async def cb_menu(cb: CallbackQuery, bot: Bot):
     lang = L(cb.from_user.id)
+    if not await channel.require(bot, cb.from_user.id, lang):
+        return await cb.answer()
     # редактируем текущее сообщение до карточки статуса (ключ — внутри карточки) с кнопками
     await edit(cb, screens.main_screen(cb.from_user.id, lang), kb.main_inline(lang, cb.from_user.id))
 
 
+@router.callback_query(F.data == "chcheck")
+async def cb_chcheck(cb: CallbackQuery, bot: Bot):
+    """«✅ Я подписался» — перепроверяем подписку на канал и открываем бота."""
+    uid, lang = cb.from_user.id, L(cb.from_user.id)
+    if await channel.is_subscribed(bot, uid):
+        db.set_channel_ok(uid, True)
+        try:
+            await cb.message.edit_reply_markup(reply_markup=None)
+        except TelegramAPIError:
+            pass
+        await cb.answer(texts.t(lang, "channel_thanks"))
+        await send_main(bot, uid)
+    else:
+        await cb.answer(texts.t(lang, "channel_still"), show_alert=True)
+
+
 @router.callback_query(F.data == "plans")
-async def cb_plans(cb: CallbackQuery):
-    await edit(cb, screens.plans_screen(L(cb.from_user.id)), kb.plans(L(cb.from_user.id)))
+async def cb_plans(cb: CallbackQuery, bot: Bot):
+    lang = L(cb.from_user.id)
+    if not await channel.require(bot, cb.from_user.id, lang):
+        return await cb.answer()
+    await edit(cb, screens.plans_screen(lang), kb.plans(lang))
 
 
 @router.callback_query(F.data.startswith("tier:"))
@@ -346,6 +370,8 @@ async def cb_buy(cb: CallbackQuery, bot: Bot):
     pid = cb.data.split(":", 1)[1]
     uid = cb.from_user.id
     lang = L(uid)
+    if not await channel.require(bot, uid, lang):
+        return await cb.answer()
     if pid == DEVICE_ADDON_ID:
         title, price = "+1 устройство", DEVICE_ADDON_PRICE
     else:
