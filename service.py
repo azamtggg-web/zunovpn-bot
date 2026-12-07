@@ -130,6 +130,12 @@ async def issue_key(bot: Bot, *, uid: int, plan_id: str, order_id: int | None,
     if marzban.enabled() and not key_file_id and not key_text:
         sub = await _panel_provision(uid, sub)
     await deliver_key(bot, uid, lang, sub)
+    # подписка оформлена → сразу показываем главное меню с открытыми разделами
+    try:
+        await bot.send_message(uid, screens.main_screen(uid, lang), reply_markup=kb.main_inline(lang, uid),
+                               disable_web_page_preview=True)
+    except TelegramAPIError as e:  # noqa: BLE001
+        log.warning("main screen after issue: %s", e)
     await _referral_bonus(bot, uid, order_id, plan.id)
 
 

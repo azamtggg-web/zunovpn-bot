@@ -66,6 +66,17 @@ T = {
     "tier_premium_feat2": {"ru": "🚀 Максимальная скорость на сервере", "en": "🚀 Maximum server speed"},
     "tier_premium_feat3": {"ru": "🎧 YouTube, TikTok, Telegram — без лагов", "en": "🎧 YouTube, TikTok, Telegram — no lag"},
     "tier_choose": {"ru": "⬇️ <b>Выберите срок подписки:</b>", "en": "⬇️ <b>Choose your subscription period:</b>"},
+    "need_sub_alert": {"ru": "🔒 Раздел доступен при активной подписке", "en": "🔒 This section requires an active subscription"},
+    "need_sub": {
+        "ru": ("🔒 <b>Раздел доступен при активной подписке</b>\n\n"
+               "Выберите тариф — и все возможности откроются сразу после оплаты:\n"
+               "📱 управление устройствами · 👥 реферальная программа · 🔁 инструкция по подключению\n\n"
+               "👉 Ключ придёт в этот чат автоматически."),
+        "en": ("🔒 <b>This section requires an active subscription</b>\n\n"
+               "Pick a plan — everything unlocks right after payment:\n"
+               "📱 device management · 👥 referral program · 🔁 connection guide\n\n"
+               "👉 Your key will arrive in this chat automatically."),
+    },
     "ch_outage": {"ru": "🔴 <b>Сбой в работе {BRAND}</b>\n\nСервер временно недоступен. Мы уже разбираемся — о восстановлении сообщим здесь, в канале.\n\nЕсли подключение не работает, просто подождите: ключ и срок подписки сохранятся, потерянное время компенсируем.",
                     "en": "🔴 <b>{BRAND} service disruption</b>\n\nThe server is temporarily unavailable. We are on it — recovery will be announced here.\n\nYour key and subscription remain valid."},
     "ch_recovery": {"ru": "🟢 <b>{BRAND} снова работает</b>\n\nСервер доступен, подключение восстановлено. Приносим извинения за перерыв — если что-то не подключается, напишите в поддержку.",

@@ -1,0 +1,482 @@
+# -*- coding: utf-8 -*-
+"""Клиентская часть: вступительная карточка, главный экран (кнопки внутри сообщения), тарифы, оплата,
+устройства, приглашение, поддержка, язык. Нижней клавиатуры нет — всё кликабельно в чате."""
+import logging
+from pathlib import Path
+
+from aiogram import Bot, F, Router
+from aiogram.exceptions import TelegramAPIError
+from aiogram.filters import BaseFilter, Command, CommandStart
+from aiogram.types import CallbackQuery, ChatMemberUpdated, FSInputFile, Message, ReplyKeyboardRemove
+
+import config
+import db
+import keyboards as kb
+import legal
+import payments
+import screens
+import service
+import texts
+from config import BRAND, CABINET_URL, DEVICES_MAX, DEVICE_ADDON_ID, DEVICE_ADDON_PRICE, LANGS, PLAN_BY_ID, \
+    ROLLY_ENABLED, TIERS
+
+log = logging.getLogger("user")
+router = Router(name="user")
+_ASSETS = Path(__file__).resolve().parent.parent / "assets"
+LOGO = _ASSETS / "logo.jpg"
+BANNER = _ASSETS / "banner.mp4"   # приветственная анимация (играет как GIF)
+_banner_file_id: str | None = None                            # Telegram file_id — не загружаем файл при каждом /start
+
+
+class NotBanned(BaseFilter):
+    async def __call__(self, event) -> bool:
+        uid = getattr(getattr(event, "from_user", None), "id", None)
+        return uid is not None and not db.is_banned(uid)
+
+
+router.message.filter(NotBanned())
+router.callback_query.filter(NotBanned())
+
+
+def L(uid: int) -> str:
+    return db.get_lang(uid)
+
+
+async def edit(cb: CallbackQuery, text: str, reply_markup=None) -> None:
+    try:
+        await cb.message.edit_text(text, reply_markup=reply_markup, disable_web_page_preview=True)
+    except Exception:  # noqa: BLE001 — сообщение слишком старое / недоступно
+        await cb.message.answer(text, reply_markup=reply_markup, disable_web_page_preview=True)
+    await cb.answer()
+
+
+async def remove_reply_kb(bot: Bot, chat_id: int) -> None:
+    """Убрать старую нижнюю клавиатуру у тех, кто заходил до редизайна (сообщение сразу удаляется)."""
+    try:
+        m = await bot.send_message(chat_id, "…", reply_markup=ReplyKeyboardRemove())
+        await m.delete()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+async def send_key(bot: Bot, chat_id: int, uid: int, lang: str) -> None:
+    """Ключ отдельным сообщением-кодом: у такого сообщения Telegram показывает кнопку «копировать»."""
+    key = screens.key_message(uid)
+    if key:
+        await bot.send_message(chat_id, texts.t(lang, "key_header"))
+        await bot.send_message(chat_id, key)
+
+
+async def send_main(bot: Bot, uid: int, chat_id: int | None = None, remove_kb: bool = False) -> None:
+    """Главный экран как в референсе: одна карточка статуса (ключ внутри неё) с кнопками внутри сообщения."""
+    lang = L(uid)
+    chat_id = chat_id or uid
+    if remove_kb:
+        await remove_reply_kb(bot, chat_id)
+    await bot.send_message(chat_id, screens.main_screen(uid, lang), reply_markup=kb.main_inline(lang, uid),
+                           disable_web_page_preview=True)
+
+
+async def send_intro(bot: Bot, uid: int) -> None:
+    """Вступительная карточка: анимированный баннер (или логотип) + «Что умеет этот бот?» + кнопка «Старт»."""
+    global _banner_file_id
+    lang = L(uid)
+    me = await bot.me()
+    caption = screens.intro_screen(lang, me.username)
+    if _banner_file_id or BANNER.exists():
+        try:
+            msg = await bot.send_animation(uid, _banner_file_id or FSInputFile(BANNER), caption=caption,
+                                           reply_markup=kb.intro(lang))
+            if msg.animation and msg.animation.file_id:
+                _banner_file_id = msg.animation.file_id
+            return
+        except Exception as e:  # noqa: BLE001 — баннер не отправился, покажем логотип
+            log.warning("banner send failed: %s", e)
+    if LOGO.exists():
+        await bot.send_photo(uid, FSInputFile(LOGO), caption=caption, reply_markup=kb.intro(lang))
+    else:
+        await bot.send_message(uid, caption, reply_markup=kb.intro(lang), disable_web_page_preview=True)
+
+
+# ── разделы (общие для команд и инлайн-кнопок) ──
+def gated(uid: int) -> bool:
+    """Раздел закрыт: нет активной подписки и включён гейт (GATE_WITHOUT_SUB)."""
+    return not kb.has_sub(uid)
+
+
+async def deny(bot: Bot, uid: int, lang: str, cb: CallbackQuery | None = None) -> None:
+    """Сообщаем, что раздел доступен только с подпиской, и даём кнопку покупки."""
+    if cb is not None:
+        await cb.answer(texts.t(lang, "need_sub_alert"), show_alert=True)
+    await bot.send_message(uid, texts.t(lang, "need_sub"), reply_markup=kb.buy_inline(lang),
+                           disable_web_page_preview=True)
+
+
+async def show_devices(bot: Bot, uid: int, lang: str) -> None:
+    sub = db.get_active_sub(uid)
+    if not sub:
+        return await bot.send_message(uid, texts.t(lang, "no_sub_for_devices"))
+    if sub["devices"] >= DEVICES_MAX:
+        return await bot.send_message(uid, texts.t(lang, "devices_max", max=DEVICES_MAX))
+    await bot.send_message(uid, screens.devices_screen(uid, lang), reply_markup=kb.devices(lang),
+                           disable_web_page_preview=True)
+
+
+async def show_invite(bot: Bot, uid: int, lang: str) -> None:
+    me = await bot.me()
+    await bot.send_message(uid, screens.invite_screen(uid, me.username, lang),
+                           reply_markup=kb.invite_share(screens.invite_url(uid, me.username)),
+                           disable_web_page_preview=True)
+
+
+async def show_my(bot: Bot, uid: int, lang: str) -> None:
+    await bot.send_message(uid, screens.my_screen(uid, lang), reply_markup=kb.my_actions(lang),
+                           disable_web_page_preview=True)
+
+
+async def show_cabinet(bot: Bot, uid: int, lang: str) -> None:
+    if not CABINET_URL:
+        return await show_my(bot, uid, lang)
+    await bot.send_message(uid, screens.cabinet_screen(lang), reply_markup=kb.cabinet(CABINET_URL, lang),
+                           disable_web_page_preview=True)
+
+
+async def show_help(bot: Bot, uid: int, lang: str) -> None:
+    await bot.send_message(uid, texts.t(lang, "help"), disable_web_page_preview=True)
+    await send_key(bot, uid, uid, lang)
+
+
+# ── /start ──
+@router.message(CommandStart())
+async def cmd_start(m: Message, bot: Bot):
+    args = (m.text or "").split(maxsplit=1)
+    ref = None
+    if len(args) > 1 and args[1].startswith("ref_"):
+        try:
+            ref = int(args[1][4:])
+        except ValueError:
+            ref = None
+    if ref == m.from_user.id:
+        ref = None
+    is_new = db.upsert_user(m.from_user, ref_by=ref)
+    if config.BOOTSTRAP_ADMIN and not config.ADMIN_IDS:
+        config.add_admin(m.from_user.id)
+        log.warning("Первый пользователь %s (@%s) назначен администратором", m.from_user.id, m.from_user.username)
+        await m.answer("🔐 <b>Вы назначены администратором бота.</b>\nПанель админа: /admin")
+        try:
+            from commands import ADMIN_CMDS
+            from aiogram.types import BotCommandScopeChat
+            await bot.set_my_commands(ADMIN_CMDS, scope=BotCommandScopeChat(chat_id=m.from_user.id))
+        except Exception as e:  # noqa: BLE001
+            log.warning("set admin commands: %s", e)
+    elif m.from_user.id in config.ADMIN_IDS:
+        # админ заходит (в т.ч. впервые) — показываем ему меню команд администратора
+        try:
+            from commands import ADMIN_CMDS
+            from aiogram.types import BotCommandScopeChat
+            await bot.set_my_commands(ADMIN_CMDS, scope=BotCommandScopeChat(chat_id=m.from_user.id))
+        except Exception as e:  # noqa: BLE001
+            log.warning("set admin commands: %s", e)
+    if not is_new:
+        await remove_reply_kb(bot, m.from_user.id)  # у старых пользователей могла остаться нижняя клавиатура
+    # приветствие (GIF-баннер + «Что умеет этот бот?») показывает сам Telegram ДО кнопки «Старт»
+    # (BotFather → Edit Description Picture + описание бота); после /start — принятие документов (один раз
+    # на редакцию), затем главный экран
+    consent = db.get_consent(m.from_user.id)
+    if consent and consent[1] == config.LEGAL_VERSION:
+        await send_main(bot, m.from_user.id)
+    else:
+        await send_consent(bot, m.from_user.id)
+    if is_new and ref and db.get_user(ref):
+        lang_ref = L(ref)
+        await service.safe_send(bot, ref, texts.t(lang_ref, "invite_referrer_notify"))
+
+
+# ── команды ──
+async def send_consent(bot: Bot, uid: int, lang: str | None = None) -> None:
+    """Экран юридических документов: оферта + политика (кнопки) и «Принять и продолжить»."""
+    lang = lang or L(uid)
+    await bot.send_message(uid, texts.t(lang, "consent"), reply_markup=kb.consent(lang), disable_web_page_preview=True)
+
+
+async def send_doc(bot: Bot, uid: int, lang: str, doc: str) -> None:
+    """Текст документа частями в чат; к последней части — кнопка «Открыть в браузере»."""
+    parts = legal.telegram_parts(doc, lang)
+    for i, part in enumerate(parts):
+        await bot.send_message(uid, part, disable_web_page_preview=True,
+                               reply_markup=kb.doc_links(lang, doc) if i == len(parts) - 1 else None)
+
+
+@router.callback_query(F.data == "accept")
+async def cb_accept(cb: CallbackQuery, bot: Bot):
+    uid = cb.from_user.id
+    db.set_consent(uid, config.LEGAL_VERSION)
+    try:
+        await cb.message.edit_reply_markup(reply_markup=None)
+    except Exception:  # noqa: BLE001
+        pass
+    await cb.answer(texts.t(L(uid), "consent_ok"))
+    await send_main(bot, uid)
+
+
+@router.callback_query(F.data.startswith("doc:"))
+async def cb_doc(cb: CallbackQuery, bot: Bot):
+    doc = cb.data.split(":", 1)[1]
+    if doc not in legal.DOCS:
+        return await cb.answer()
+    await cb.answer()
+    await send_doc(bot, cb.from_user.id, L(cb.from_user.id), doc)
+
+
+@router.message(Command("offer", "privacy"))
+async def cmd_docs(m: Message, bot: Bot):
+    doc = "offer" if (m.text or "").startswith("/offer") else "privacy"
+    await send_doc(bot, m.from_user.id, L(m.from_user.id), doc)
+
+
+@router.message(Command("menu", "help"))
+async def cmd_menu(m: Message, bot: Bot):
+    if (m.text or "").startswith("/help"):
+        return await show_help(bot, m.from_user.id, L(m.from_user.id))
+    await send_main(bot, m.from_user.id, remove_kb=True)
+
+
+@router.message(Command("my", "invite", "support", "about", "devices", "lang"))
+async def cmd_sections(m: Message, bot: Bot):
+    cmd = (m.text or "").split(maxsplit=1)[0].lstrip("/").split("@")[0]
+    uid, lang = m.from_user.id, L(m.from_user.id)
+    if cmd in ("my", "invite", "devices") and gated(uid):
+        return await deny(bot, uid, lang)
+    if cmd == "my":
+        await show_my(bot, uid, lang)
+    elif cmd == "support":
+        await bot.send_message(uid, texts.t(lang, "support"), disable_web_page_preview=True)
+    elif cmd == "about":
+        await bot.send_message(uid, screens.about_text(lang), reply_markup=kb.about(lang),
+                               disable_web_page_preview=True)
+    elif cmd == "devices":
+        await show_devices(bot, uid, lang)
+    elif cmd == "lang":
+        await bot.send_message(uid, screens.lang_screen(lang), reply_markup=kb.lang_select())
+    elif cmd == "invite":
+        await show_invite(bot, uid, lang)
+
+
+def _int(s: str) -> int | None:
+    """Безопасно достать число из callback-данных (битые данные — не падаем)."""
+    try:
+        return int(s)
+    except (TypeError, ValueError):
+        return None
+
+
+@router.message(F.text & ~F.text.startswith("/"))
+async def msg_any(m: Message, bot: Bot):
+    """Любой текст от пользователя — обращение в поддержку: копируется админам (без публичного ника),
+    админ отвечает кнопкой «✉️ Ответить», ответ приходит пользователю сюда же."""
+    uid = m.from_user.id
+    if uid in config.ADMIN_IDS:
+        return await m.answer(texts.ADMIN_TEXT_HINT, disable_web_page_preview=True)
+    lang = L(uid)
+    await m.answer(texts.t(lang, "support_got"))
+    who = screens.user_tag(db.get_user(uid))
+    for aid in config.ADMIN_IDS:
+        try:
+            await bot.send_message(aid, texts.SUPPORT_ADMIN_NEW.format(who=who, uid=uid, lang=lang))
+            await m.copy_to(aid)
+        except TelegramAPIError as e:
+            log.warning("поддержка → админ %s: %s", aid, e)
+
+
+@router.my_chat_member()
+async def on_my_member(evt: ChatMemberUpdated, bot: Bot):
+    """Бота добавили в группу/канал — сразу выходим (бот работает только в личке)."""
+    if evt.chat.type in ("group", "supergroup", "channel"):
+        try:
+            await bot.leave_chat(evt.chat.id)
+        except TelegramAPIError as e:
+            log.warning("leave_chat %s: %s", evt.chat.id, e)
+
+
+# ── инлайн-кнопки ──
+@router.callback_query(F.data == "start")
+async def cb_start(cb: CallbackQuery, bot: Bot):
+    try:  # убираем кнопку «Старт» под карточкой
+        await cb.message.edit_reply_markup(reply_markup=None)
+    except Exception:  # noqa: BLE001
+        pass
+    await cb.answer()
+    await send_main(bot, cb.from_user.id)
+
+
+@router.callback_query(F.data == "menu")
+async def cb_menu(cb: CallbackQuery, bot: Bot):
+    lang = L(cb.from_user.id)
+    # редактируем текущее сообщение до карточки статуса (ключ — внутри карточки) с кнопками
+    await edit(cb, screens.main_screen(cb.from_user.id, lang), kb.main_inline(lang, cb.from_user.id))
+
+
+@router.callback_query(F.data == "plans")
+async def cb_plans(cb: CallbackQuery):
+    await edit(cb, screens.plans_screen(L(cb.from_user.id)), kb.plans(L(cb.from_user.id)))
+
+
+@router.callback_query(F.data.startswith("tier:"))
+async def cb_tier(cb: CallbackQuery):
+    tid = cb.data.split(":", 1)[1]
+    if tid not in TIERS:
+        return await cb.answer("Недоступно", show_alert=True)
+    lang = L(cb.from_user.id)
+    await edit(cb, screens.tier_screen(lang, tid), kb.tier_durations(lang, tid))
+
+
+@router.callback_query(F.data.startswith("plan:"))
+async def cb_plan(cb: CallbackQuery):
+    pid = cb.data.split(":", 1)[1]
+    if pid != DEVICE_ADDON_ID and pid not in PLAN_BY_ID:
+        return await cb.answer("Недоступно", show_alert=True)
+    lang = L(cb.from_user.id)
+    if pid == DEVICE_ADDON_ID and not db.get_active_sub(cb.from_user.id):
+        return await cb.answer(texts.t(lang, "no_sub_for_devices"), show_alert=True)
+    await edit(cb, screens.plan_screen(lang, pid), kb.plan_confirm(lang, pid))
+
+
+@router.callback_query(F.data.startswith("buy:"))
+async def cb_buy(cb: CallbackQuery, bot: Bot):
+    pid = cb.data.split(":", 1)[1]
+    uid = cb.from_user.id
+    lang = L(uid)
+    if pid == DEVICE_ADDON_ID:
+        title, price = "+1 устройство", DEVICE_ADDON_PRICE
+    else:
+        plan = PLAN_BY_ID.get(pid)
+        if not plan:
+            return await cb.answer("Недоступно", show_alert=True)
+        title, price = plan.title, plan.price
+
+    if ROLLY_ENABLED:
+        order = db.find_open_order(uid, pid)
+        oid = order["id"] if order else db.create_order(uid, pid, price, via="rollypay")
+        order = db.get_order(oid)
+        await cb.answer("…" if lang != "ru" else "Создаём платеж…")
+        resp = await payments.create_payment(amount=price, order_id=f"{BRAND.lower()}-{oid}",
+                                             description=f"{BRAND}: {title}", chat_id=uid)
+        if not resp or not resp.get("pay_url"):
+            db.set_order_status(oid, "canceled")
+            await service.notify_admins(bot, f"⚠️ RollyPay не создал платёж для заказа #{oid}:\n<code>{resp}</code>")
+            return await cb.message.answer(texts.t(lang, "pay_error"))
+        pay_id = payments.payment_id_of(resp) or order["payment_id"]
+        if pay_id:
+            db.set_payment_id(oid, pay_id)
+        return await edit(cb, screens.pay_url_screen(lang, order), kb.pay_url(lang, oid, resp["pay_url"], price))
+
+    order = db.find_open_order(uid, pid)
+    oid = order["id"] if order else db.create_order(uid, pid, price, via="manual")
+    order = db.get_order(oid)
+    await edit(cb, screens.manual_pay_screen(lang, order), kb.manual_pay(lang, oid))
+
+
+@router.callback_query(F.data.startswith("check:"))
+async def cb_check(cb: CallbackQuery, bot: Bot):
+    oid = _int(cb.data.split(":", 1)[1])
+    if oid is None:
+        return await cb.answer()
+    lang = L(cb.from_user.id)
+    order = db.get_order(oid)
+    if not order or order["user_id"] != cb.from_user.id:
+        return await cb.answer("—", show_alert=True)
+    if order["status"] in ("paid", "issued"):
+        return await cb.answer("✅" if lang != "ru" else "Оплата уже получена ✅")
+    if not order["payment_id"]:
+        return await cb.answer("…" if lang != "ru" else "Платёж ещё не создавался — нажмите «Оплатить»", show_alert=True)
+    await cb.answer("…" if lang != "ru" else "Проверяем…")
+    info = await payments.get_payment(order["payment_id"])
+    if info and payments.is_paid(info):
+        service.schedule(service.on_payment_paid(bot, oid, order["payment_id"]))
+        await edit(cb, texts.t(lang, "paid_wait_key", oid=oid))
+    else:
+        status = (info or {}).get("status", "—" if lang != "ru" else "нет данных")
+        await cb.message.answer(texts.t(lang, "check_pending", status=status))
+
+
+@router.callback_query(F.data.startswith("paid:"))
+async def cb_paid(cb: CallbackQuery, bot: Bot):
+    oid = _int(cb.data.split(":", 1)[1])
+    if oid is None:
+        return await cb.answer()
+    lang = L(cb.from_user.id)
+    order = db.get_order(oid)
+    if not order or order["user_id"] != cb.from_user.id:
+        return await cb.answer("—", show_alert=True)
+    if order["status"] not in ("new", "awaiting"):
+        return await cb.answer("✅")
+    await service.on_manual_paid(bot, oid)
+    await edit(cb, texts.t(lang, "paid_thanks", oid=oid))
+
+
+@router.callback_query(F.data.startswith("lang:"))
+async def cb_lang(cb: CallbackQuery, bot: Bot):
+    lang = cb.data.split(":", 1)[1]
+    if lang not in LANGS:
+        return await cb.answer()
+    db.set_lang(cb.from_user.id, lang)
+    try:
+        await cb.message.delete()
+    except Exception:  # noqa: BLE001
+        pass
+    await cb.answer(LANGS[lang])
+    await send_main(bot, cb.from_user.id)
+
+
+@router.callback_query(F.data == "help")
+async def cb_help(cb: CallbackQuery, bot: Bot):
+    if gated(cb.from_user.id):
+        return await deny(bot, cb.from_user.id, L(cb.from_user.id), cb)
+    await cb.answer()
+    await show_help(bot, cb.from_user.id, L(cb.from_user.id))
+
+
+@router.callback_query(F.data == "devices")
+async def cb_devices(cb: CallbackQuery, bot: Bot):
+    if gated(cb.from_user.id):
+        return await deny(bot, cb.from_user.id, L(cb.from_user.id), cb)
+    await cb.answer()
+    await show_devices(bot, cb.from_user.id, L(cb.from_user.id))
+
+
+@router.callback_query(F.data == "invite")
+async def cb_invite(cb: CallbackQuery, bot: Bot):
+    if gated(cb.from_user.id):
+        return await deny(bot, cb.from_user.id, L(cb.from_user.id), cb)
+    await cb.answer()
+    await show_invite(bot, cb.from_user.id, L(cb.from_user.id))
+
+
+@router.callback_query(F.data == "support")
+async def cb_support(cb: CallbackQuery, bot: Bot):
+    await cb.answer()
+    await bot.send_message(cb.from_user.id, texts.t(L(cb.from_user.id), "support"), disable_web_page_preview=True)
+
+
+@router.callback_query(F.data == "about")
+async def cb_about(cb: CallbackQuery, bot: Bot):
+    await cb.answer()
+    lang = L(cb.from_user.id)
+    await bot.send_message(cb.from_user.id, screens.about_text(lang), reply_markup=kb.about(lang),
+                           disable_web_page_preview=True)
+
+
+@router.callback_query(F.data.in_(("cabinet", "my")))
+async def cb_cabinet(cb: CallbackQuery, bot: Bot):
+    await cb.answer()
+    lang = L(cb.from_user.id)
+    if cb.data == "my" or not CABINET_URL:
+        await show_my(bot, cb.from_user.id, lang)
+    else:
+        await show_cabinet(bot, cb.from_user.id, lang)
+
+
+@router.callback_query(F.data == "lang")
+async def cb_lang_screen(cb: CallbackQuery, bot: Bot):
+    await cb.answer()
+    await bot.send_message(cb.from_user.id, screens.lang_screen(L(cb.from_user.id)), reply_markup=kb.lang_select())

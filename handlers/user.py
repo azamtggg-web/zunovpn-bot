@@ -99,6 +99,19 @@ async def send_intro(bot: Bot, uid: int) -> None:
 
 
 # ── разделы (общие для команд и инлайн-кнопок) ──
+def gated(uid: int) -> bool:
+    """Раздел закрыт: нет активной подписки и включён гейт (GATE_WITHOUT_SUB)."""
+    return not kb.has_sub(uid)
+
+
+async def deny(bot: Bot, uid: int, lang: str, cb: CallbackQuery | None = None) -> None:
+    """Сообщаем, что раздел доступен только с подпиской, и даём кнопку покупки."""
+    if cb is not None:
+        await cb.answer(texts.t(lang, "need_sub_alert"), show_alert=True)
+    await bot.send_message(uid, texts.t(lang, "need_sub"), reply_markup=kb.buy_inline(lang),
+                           disable_web_page_preview=True)
+
+
 async def show_devices(bot: Bot, uid: int, lang: str) -> None:
     sub = db.get_active_sub(uid)
     if not sub:
@@ -232,6 +245,8 @@ async def cmd_menu(m: Message, bot: Bot):
 async def cmd_sections(m: Message, bot: Bot):
     cmd = (m.text or "").split(maxsplit=1)[0].lstrip("/").split("@")[0]
     uid, lang = m.from_user.id, L(m.from_user.id)
+    if cmd in ("my", "invite", "devices") and gated(uid):
+        return await deny(bot, uid, lang)
     if cmd == "my":
         await show_my(bot, uid, lang)
     elif cmd == "support":
@@ -415,18 +430,24 @@ async def cb_lang(cb: CallbackQuery, bot: Bot):
 
 @router.callback_query(F.data == "help")
 async def cb_help(cb: CallbackQuery, bot: Bot):
+    if gated(cb.from_user.id):
+        return await deny(bot, cb.from_user.id, L(cb.from_user.id), cb)
     await cb.answer()
     await show_help(bot, cb.from_user.id, L(cb.from_user.id))
 
 
 @router.callback_query(F.data == "devices")
 async def cb_devices(cb: CallbackQuery, bot: Bot):
+    if gated(cb.from_user.id):
+        return await deny(bot, cb.from_user.id, L(cb.from_user.id), cb)
     await cb.answer()
     await show_devices(bot, cb.from_user.id, L(cb.from_user.id))
 
 
 @router.callback_query(F.data == "invite")
 async def cb_invite(cb: CallbackQuery, bot: Bot):
+    if gated(cb.from_user.id):
+        return await deny(bot, cb.from_user.id, L(cb.from_user.id), cb)
     await cb.answer()
     await show_invite(bot, cb.from_user.id, L(cb.from_user.id))
 

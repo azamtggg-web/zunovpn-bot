@@ -4,6 +4,7 @@
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 import config
+import db
 from config import ADMIN_IDS, CABINET_URL, CURRENCY, DEVICE_ADDON_ID, DEVICE_ADDON_PRICE, LANGS, PLAN_BY_ID, PLAN_TITLE_EN, PLANS, TIER_BY_PLAN
 from texts import days_word, t
 import legal
@@ -37,12 +38,32 @@ def back(lang: str, cb: str = "menu") -> list[InlineKeyboardButton]:
     return [ib("← Главное меню" if lang == "ru" else "← Main menu", cb, "danger")]
 
 
+def has_sub(uid: int | None) -> bool:
+    """True — пользователю открыты все разделы (есть активная подписка или гейт выключен)."""
+    if uid is None or not config.GATE_WITHOUT_SUB:
+        return True
+    return bool(db.get_active_sub(uid))
+
+
+def buy_inline(lang: str) -> InlineKeyboardMarkup:
+    """Кнопка «Купить подписку» — показываем, когда раздел закрыт из-за отсутствия подписки."""
+    return mk([[ib(LABELS[lang]["buy"], "plans", "primary")]])
+
+
 def main_inline(lang: str, uid: int | None = None) -> InlineKeyboardMarkup:
     """Главное меню как в референсе: широкая «Купить подписку» + сетка 2×2 (Устройства/Пригласить,
-    Поддержка/Подключиться, О сервисе/Язык). Документы — внутри «О сервисе». MENU_LAYOUT=full — прежний вариант."""
+    Поддержка/Подключиться, О сервисе/Язык). Документы — внутри «О сервисе». MENU_LAYOUT=full — прежний вариант.
+    Без активной подписки остаются только покупка, поддержка, «О сервисе» и язык."""
+    L = LABELS[lang]
+    if not has_sub(uid):
+        rows = [[ib(L["buy"], "plans", "primary")],
+                [ib(L["support"], "support"), ib(L["about"], "about")],
+                [ib(L["lang"], "lang")]]
+        if uid is not None and uid in ADMIN_IDS:
+            rows.append([ib("⚙️ Админ-панель" if lang == "ru" else "⚙️ Admin panel", "adm:menu", "danger")])
+        return mk(rows)
     if config.MENU_LAYOUT == "full":
         return main_inline_full(lang, uid)
-    L = LABELS[lang]
     rows = [
         [ib(L["buy"], "plans", "primary")],
         [ib(L["devices"], "devices"), ib(L["invite"], "invite")],
