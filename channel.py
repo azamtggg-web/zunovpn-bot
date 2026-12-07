@@ -18,6 +18,17 @@ log = logging.getLogger("channel")
 
 # ── готовые посты: публикуются одной кнопкой через /postready ────────────────
 READY_POSTS: dict[str, tuple[str, str]] = {
+    "welcome": ("🪪 Карточка как в боте", (
+        "🌐 <b>ZunoVPN</b>\n\n"
+        "<blockquote expandable>⚠️ Статус: ✅ <b>Сервис работает</b></blockquote>\n"
+        "<blockquote expandable>⚡ Безлимитный трафик и высокая скорость\n"
+        "🔐 Шифрование Reality — не отличается от обычного HTTPS\n"
+        "📱 До 3 устройств на одном ключе\n"
+        "🌍 YouTube, TikTok, Telegram — без лагов\n"
+        "⭐ ZunoVPN</blockquote>\n\n"
+        "👉 Подключение занимает минуту: @ZunooVPN_bot\n"
+        "🔔 Подпишитесь — здесь новости, акции и статус серверов."
+    )),
     "launch": ("🚀 Запуск сервиса", (
         "🚀 <b>ZunoVPN запущен!</b>\n\n"
         " VPN без ограничений по скорости, который работает на телефоне, ноутбуке и телевизоре.\n\n"
