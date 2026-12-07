@@ -102,6 +102,11 @@ class Marzban:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=25)) as s:
             return await self._req(s, "PUT", f"/api/user/{username}", json=payload)
 
+    async def reset_usage(self, username: str) -> None:
+        """Обнулить счётчик израсходованного трафика (нужно при продлении, если лимит не сбрасывается сам)."""
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=25)) as s:
+            await self._req(s, "POST", f"/api/user/{username}/reset")
+
     async def update_user(self, username: str, data: dict) -> dict | None:
         """Частично обновить пользователя панели (например, {"proxies": {"vless": {"flow": "xtls-rprx-vision"}}})."""
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=25)) as s:

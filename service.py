@@ -11,7 +11,7 @@ import keyboards as kb
 import marzban
 import screens
 import texts
-from config import ADMIN_IDS, DEVICES_MAX, DEVICE_ADDON_ID, GB, PLAN_BY_ID, PLANS, REFERRAL_BONUS_DAYS, TIER_BY_PLAN, plan_devices
+from config import ADMIN_IDS, DEVICES_MAX, DEVICE_ADDON_ID, GB, PLAN_BY_ID, PLANS, REFERRAL_BONUS_DAYS, TIER_BY_PLAN, plan_data_limit_gb, plan_devices
 
 log = logging.getLogger("service")
 
@@ -150,9 +150,9 @@ async def _panel_provision(uid: int, sub):
     m = marzban.client()
     username = marzban.username_for(uid)
     expire_ts = int(db.parse(sub["expires_at"]).timestamp())
-    tier = TIER_BY_PLAN.get(sub["plan_id"])
-    limit_bytes = tier.data_limit_gb * GB if tier and tier.data_limit_gb else 0
-    reset = tier.reset_strategy if tier else "no_reset"
+    limit_gb = plan_data_limit_gb(sub["plan_id"])
+    limit_bytes = limit_gb * GB
+    reset = "no_reset"   # лимит общий на весь срок, счётчик обнуляем при каждой выдаче/продлении
     muser = await m.get_user(username)
     if muser is None:
         days = max(1, screens.days_left(sub["expires_at"]))
@@ -169,6 +169,12 @@ async def _panel_provision(uid: int, sub):
     if int(muser.get("data_limit") or 0) != limit_bytes or muser.get("data_limit_reset_strategy") != reset:
         # тариф изменился (Базовая ↔ Premium) — переносим лимит в панель и снимаем блокировку
         await m.set_limits(username, limit_bytes, reset, activate=(muser.get("status") == "limited"))
+    if limit_gb:
+        # оплачен новый срок — обнуляем израсходованный трафик, иначе лимит «съест» прошлый период
+        try:
+            await m.reset_usage(username)
+        except Exception as e:  # noqa: BLE001
+            log.warning("reset_usage %s: %s", username, e)
     await m.set_expire(username, expire_ts)   # срок в панели = сроку подписки в боте (с учётом продлений)
     return sub
 

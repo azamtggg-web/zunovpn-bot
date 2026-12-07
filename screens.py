@@ -8,7 +8,8 @@ from zoneinfo import ZoneInfo
 import db
 import keyboards as kb
 from config import BRAND, CABINET_URL, DEVICES_DEFAULT, DEVICES_MAX, DEVICE_ADDON_PRICE, DEVICE_ADDON_ID, \
-    PLAN_TITLE_EN, DISPLAY_TZ, PLAN_BY_ID, REFERRAL_BONUS_DAYS, TIERS, TIER_BY_PLAN, plan_devices
+    PLAN_TITLE_EN, DISPLAY_TZ, PLAN_BY_ID, PLANS, REFERRAL_BONUS_DAYS, TIERS, TIER_BY_PLAN, \
+    plan_data_limit_gb, plan_devices
 from texts import days_word, devices_word, t
 
 _TZ = ZoneInfo(DISPLAY_TZ)
@@ -130,15 +131,20 @@ def tier_screen(lang: str, tier_id: str) -> str:
     """Шаг 2: описание уровня + выбор срока."""
     k = "tier_basic" if tier_id == "basic" else "tier_premium"
     tier = TIERS["basic" if tier_id == "basic" else "premium"]
-    return "\n".join([
-        t(lang, f"{k}_title"), "",
-        t(lang, f"{k}_feat1"),
-        t(lang, f"{k}_feat2", gb=tier.data_limit_gb),
-        t(lang, f"{k}_feat3"),
-        t(lang, "tier_devices", dev=tier.devices, max=DEVICES_MAX),
-        "",
-        t(lang, "tier_choose"),
-    ])
+    lines = [t(lang, f"{k}_title"), ""]
+    if tier_id == "basic":
+        # у «Базовой» лимит свой у каждого срока — показываем всю линейку
+        per_month = min(plan_data_limit_gb(p.id) for p in PLANS if p.tier == tier_id) or 20
+        d, g = ("дн.", "ГБ") if lang == "ru" else ("d", "GB")
+        rows = " · ".join(f"{p.days} {d} — {plan_data_limit_gb(p.id)} {g}" for p in PLANS
+                          if p.tier == tier_id and plan_data_limit_gb(p.id))
+        lines += [t(lang, "tier_basic_traffic", gb=per_month), t(lang, "tier_basic_limits", rows=rows),
+                  t(lang, "tier_basic_total")]
+    else:
+        lines += [t(lang, f"{k}_feat1"), t(lang, f"{k}_feat2", gb=tier.data_limit_gb), t(lang, f"{k}_feat3")]
+    lines.append(t(lang, "tier_devices", dev=tier.devices, max=DEVICES_MAX))
+    lines += ["", t(lang, "tier_choose")]
+    return "\n".join(lines)
 
 
 def plan_screen(lang: str, plan_id: str) -> str:
@@ -155,9 +161,8 @@ def _plan_screen_raw(lang: str, plan_id: str) -> str:
                  else "Tap “Pay” to open the payment page."))
     p = PLAN_BY_ID[plan_id]
     save = t(lang, "plan_save", note=p.note) if p.note else ""
-    tier = TIER_BY_PLAN.get(plan_id)
-    traffic = t(lang, "traffic_limited", gb=tier.data_limit_gb) if tier and tier.data_limit_gb \
-        else t(lang, "traffic_unlimited")
+    lim = plan_data_limit_gb(plan_id)
+    traffic = t(lang, "traffic_limited", gb=lim) if lim else t(lang, "traffic_unlimited")
     return t(lang, "plan_view", badge=f"{p.badge} " if p.badge else "", title=plan_title(plan_id, lang), days=p.days,
              dd=days_word(lang, p.days), devices=plan_devices(plan_id), traffic=traffic, save=save, price=kb.money(p.price))
 

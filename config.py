@@ -120,6 +120,7 @@ class Plan:
     note: str = ""
     badge: str = ""
     tier: str = ""          # "basic" | "premium" — уровень подписки (лимит трафика и число устройств)
+    data_limit_gb: int | None = None   # лимит трафика на весь срок; None — брать из уровня (0 = безлимит)
 
 
 @dataclass(frozen=True)
@@ -134,9 +135,9 @@ class Tier:
 
 # ── Тарифы: меняйте цены/сроки прямо здесь ──
 PLANS: list[Plan] = [
-    Plan("b30", "Базовая · 30 дней", 30, 69, tier="basic"),
-    Plan("b60", "Базовая · 60 дней", 60, 119, tier="basic"),
-    Plan("b90", "Базовая · 90 дней", 90, 149, tier="basic"),
+    Plan("b30", "Базовая · 30 дней", 30, 69, tier="basic", data_limit_gb=20),
+    Plan("b60", "Базовая · 60 дней", 60, 119, tier="basic", data_limit_gb=40),
+    Plan("b90", "Базовая · 90 дней", 90, 149, tier="basic", data_limit_gb=60),
     Plan("p30", "Premium · 30 дней", 30, 119, badge="⭐", tier="premium"),
     Plan("p60", "Premium · 60 дней", 60, 209, badge="⭐", tier="premium"),
     Plan("p90", "Premium · 90 дней", 90, 299, badge="⭐", tier="premium"),
@@ -147,7 +148,7 @@ PLAN_BY_ID = {p.id: p for p in PLANS}
 
 # ── Уровни подписки: лимит трафика и число устройств (реально выставляются в панели Marzban) ──
 TIERS = {
-    "basic": Tier("basic", "⚡", 40, "day", devices=1),          # 40 ГБ в сутки · 1 устройство
+    "basic": Tier("basic", "⚡", 0, "no_reset", devices=1),     # лимит задаётся per-план (20 ГБ/мес) · 1 устройство
     "premium": Tier("premium", "⭐", 0, "no_reset", devices=3),  # без ограничений · 3 устройства
 }
 TIER_BY_PLAN = {p.id: TIERS[p.tier] for p in PLANS if p.tier}
@@ -157,6 +158,18 @@ def plan_devices(plan_id: str) -> int:
     """Сколько устройств входит в тариф (определяется его уровнем)."""
     t = TIER_BY_PLAN.get(plan_id)
     return t.devices if t else DEVICES_DEFAULT
+
+
+def plan_data_limit_gb(plan_id: str) -> int:
+    """Лимит трафика тарифа в ГБ на весь срок (0 — безлимит).
+    «Базовая»: 20 ГБ за каждый месяц подписки (30 дн. — 20, 60 дн. — 40, 90 дн. — 60)."""
+    p = PLAN_BY_ID.get(plan_id)
+    if not p:
+        return 0
+    if p.data_limit_gb is not None:
+        return p.data_limit_gb
+    t = TIER_BY_PLAN.get(plan_id)
+    return t.data_limit_gb if t else 0
 GB = 1024 ** 3
 
 # ── юридические документы (оферта, политика конфиденциальности) ──
