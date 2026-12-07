@@ -161,6 +161,10 @@ T = {
         "ru": "⚠️ Не удалось создать платеж. Попробуйте еще раз через минуту или напишите в поддержку.",
         "en": "⚠️ Couldn’t create the payment. Try again in a minute or contact support.",
     },
+    "sub_revoked": {
+        "ru": "⛔ <b>Доступ приостановлен</b>\n\nБанк вернул платёж по заказу <b>#{oid}</b> ({what}). Если это ошибка — напишите в поддержку, разберёмся.",
+        "en": "⛔ <b>Access suspended</b>\n\nThe bank returned the payment for order <b>#{oid}</b> ({what}). If this is a mistake, contact support.",
+    },
     # ── выдача ──
     "key_delivered": {
         "ru": ("🎉 <b>Оплата подтверждена - доступ открыт!</b>\n\n📦 Тариф: <b>{plan}</b>\n📅 Действует до: <b>{expires}</b>\n"
@@ -362,6 +366,8 @@ ADMIN_HELP = (
     "/stats — статистика\n"
     "/users — последние пользователи\n"
     "/grant &lt;user_id&gt; &lt;plan&gt; — выдать доступ вручную (тест/подарок)\n"
+    "/paytest [тариф] — тестовый платёж RollyPay (sandbox, без денег)\n"
+    "/revoke &lt;user_id&gt; — отключить доступ (удалить из панели, погасить подписки)\n"
     "/broadcast — рассылка всем пользователям\n"
     "/ban &lt;user_id&gt; · /unban &lt;user_id&gt;\n"
     "/cancel — отменить текущее действие\n\n"

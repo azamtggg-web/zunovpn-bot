@@ -15,6 +15,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 import db
 import keyboards as kb
 import marzban
+import payments
 import screens
 import service
 import texts
@@ -233,6 +234,48 @@ async def cmd_delorder(m: Message):
     await m.answer(f"🗑 Заказ №{oid} удалён\n"
                    f"Пользователь: <code>{row['user_id']}</code> · тариф <code>{row['plan_id']}</code> · "
                    f"{row['amount']} ₽ · статус <code>{row['status']}</code>")
+
+
+# ── RollyPay: тестовый платёж (sandbox) и отключение доступа ──
+@router.message(Command("paytest"), IsAdmin())
+async def cmd_paytest(m: Message):
+    """/paytest [тариф] — sandbox-платёж RollyPay без денег: заказ → страница «Симулировать успешную оплату»
+    → вебхук → автовыдача. Ключ выдаётся по-настоящему (продлит вашу подписку); после проверки:
+    /revoke <свой id> и /delorder <id тестового заказа>."""
+    if not config.ROLLY_ENABLED:
+        return await m.answer("RollyPay не настроен: заполните ROLLY_API_KEY и ROLLY_SIGNING_SECRET.")
+    parts = (m.text or "").split()
+    pid = parts[1] if len(parts) > 1 else "b30"
+    plan = PLAN_BY_ID.get(pid)
+    if not plan:
+        return await m.answer("Формат: /paytest &lt;тариф&gt; — " + ", ".join(sorted(PLAN_BY_ID))
+                              + "\nНапример: /paytest b30")
+    uid = m.from_user.id
+    oid = db.create_order(uid, pid, plan.price, via="rollypay_test")
+    resp = await payments.create_payment(amount=plan.price, order_id=f"{config.BRAND.lower()}-{oid}",
+                                         description=f"{config.BRAND} TEST: {plan.title}", chat_id=uid, test=True)
+    if not resp or not resp.get("pay_url"):
+        db.set_order_status(oid, "canceled")
+        return await m.answer(f"⚠️ RollyPay не создал тестовый платёж:\n<code>{resp}</code>")
+    pay_id = payments.payment_id_of(resp)
+    if pay_id:
+        db.set_payment_id(oid, pay_id)
+    await m.answer(f"🧪 Тестовый платёж <b>#{oid}</b> · {plan.title} · {plan.price} ₽ (sandbox, без денег).\n"
+                   "Откройте страницу оплаты и нажмите «Симулировать успешную оплату» — ключ придёт автоматически. "
+                   "Если вебхук не дошёл — «Проверить оплату».",
+                   reply_markup=kb.pay_url("ru", oid, resp["pay_url"], plan.price), disable_web_page_preview=True)
+
+
+@router.message(Command("revoke"), IsAdmin())
+async def cmd_revoke(m: Message):
+    """/revoke <user_id> — отключить доступ: удалить пользователя из панели Marzban и погасить подписки."""
+    parts = (m.text or "").split()
+    uid = _int(parts[1]) if len(parts) > 1 else None
+    if uid is None:
+        return await m.answer("Использование: <code>/revoke &lt;user_id&gt;</code>")
+    revoked = await service.revoke_user(uid)
+    await m.answer(f"{'🚫' if revoked else 'ℹ️'} Пользователь <code>{uid}</code>: "
+                   + ("удалён из панели, подписки погашены" if revoked else "в панели не найден, подписки погашены (если были)"))
 
 
 # ── промокоды (бонусные дни к подписке; цена заказа не меняется) ──

@@ -30,7 +30,7 @@ CREATE TABLE IF NOT EXISTS orders (
     plan_id     TEXT NOT NULL,
     amount      INTEGER NOT NULL,
     status      TEXT NOT NULL,   -- new | awaiting | paid | issued | rejected | canceled | expired
-    via         TEXT NOT NULL DEFAULT 'manual',   -- rollypay | manual | gift
+    via         TEXT NOT NULL DEFAULT 'manual',   -- rollypay | rollypay_test | manual | gift
     payment_id  TEXT,
     created_at  TEXT NOT NULL,
     paid_at     TEXT,
@@ -330,7 +330,7 @@ def delete_order(oid: int) -> dict | None:
     row = get_order(oid)
     if not row:
         return None
-    if row["status"] == "issued":
+    if row["status"] == "issued" and row["via"] != "rollypay_test":
         raise ValueError("по заказу уже выдан ключ — удаление запрещено")
     _q("DELETE FROM orders WHERE id=?", oid)
     return dict(row)
@@ -401,6 +401,12 @@ def set_sub_key(uid: int, key_text: str) -> None:
     cur = _one("SELECT id FROM subs WHERE user_id=? AND active=1 ORDER BY id DESC LIMIT 1", uid)
     if cur:
         _q("UPDATE subs SET key_text=?, key_file_id=NULL WHERE id=?", key_text, cur["id"])
+
+
+def deactivate_user_subs(uid: int) -> int:
+    """Погасить все активные подписки пользователя (возврат/чарджбек, /revoke). Возвращает число строк."""
+    cur = _q("UPDATE subs SET active=0 WHERE user_id=? AND active=1", uid)
+    return cur.rowcount if cur is not None else 0
 
 
 def add_days(uid: int, days: int) -> None:

@@ -86,8 +86,9 @@ LANGS = {"ru": "🇷🇺 Русский", "en": "🇬🇧 English"}
 ROLLY_API_URL = _env("ROLLY_API_URL", "https://rollypay.io")
 ROLLY_API_KEY = _env("ROLLY_API_KEY")
 ROLLY_SIGNING_SECRET = _env("ROLLY_SIGNING_SECRET")
-ROLLY_TEST = _env("ROLLY_TEST") in ("1", "true", "yes")
+ROLLY_TEST = _env("ROLLY_TEST") in ("1", "true", "yes")   # 1 = ВСЕ платежи sandbox (только отладка); точечно — /paytest
 ROLLY_ENABLED = bool(ROLLY_API_KEY and ROLLY_SIGNING_SECRET)
+ROLLY_SUCCESS_URL = _env("ROLLY_SUCCESS_URL") or (f"https://t.me/{BOT_USERNAME}" if BOT_USERNAME else "")   # куда вернуть клиента после оплаты
 
 # Веб-сервер для приёма вебхуков RollyPay (нужен публичный HTTPS — см. README)
 WEBHOOK_HOST = _env("WEBHOOK_HOST", "0.0.0.0")

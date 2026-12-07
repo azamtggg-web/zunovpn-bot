@@ -14,7 +14,7 @@ import db
 import legal
 import payments
 import service
-from config import ADMIN_API_SECRET, ROLLY_ENABLED, WEBHOOK_HOST, WEBHOOK_PATH, WEBHOOK_PORT
+from config import ADMIN_API_SECRET, ROLLY_ENABLED, ROLLY_TEST, WEBHOOK_HOST, WEBHOOK_PATH, WEBHOOK_PORT
 
 log = logging.getLogger("webhook")
 _runner: web.AppRunner | None = None
@@ -60,12 +60,26 @@ def make_app(bot: Bot) -> web.Application:
             payload = json.loads(raw or b"{}")
         except ValueError:
             return web.Response(status=400, text="bad json")
+        if not isinstance(payload, dict):
+            return web.Response(status=400, text="bad json")
         event = payload.get("event_type", "")
         order_id = _order_id_from(payload)
-        log.info("event %s order=%s", event, order_id)
-        # отвечаем быстро (RollyPay ждёт 2xx за 10 с), обработку — в фон
-        if event == "payment.paid" and order_id is not None:
-            service.schedule(service.on_payment_paid(bot, order_id, payments.payment_id_of(payload)))
+        pay_id = payments.payment_id_of(payload)
+        test = payments.is_test(payload, request.headers)
+        log.info("event %s status=%s order=%s test=%s", event, payments.status_of(payload), order_id, test)
+        # отвечаем быстро (RollyPay ждёт 2xx за 10 с), обработку — в фон.
+        # Ориентируемся на status = последнее событие по payment_id (после paid может прийти refunded/chargeback,
+        # после expired — поздний paid). Идемпотентность — в service.on_payment_* (по статусу заказа).
+        if order_id is not None:
+            if payments.is_paid(payload):
+                if test and not (ROLLY_TEST or service.order_is_test(order_id)):
+                    log.warning("sandbox payment for non-test order %s ignored", order_id)
+                else:
+                    service.schedule(service.on_payment_paid(bot, order_id, pay_id))
+            elif payments.is_reversed(payload):
+                service.schedule(service.on_payment_reversed(bot, order_id, pay_id, payments.status_of(payload)))
+            elif payments.is_failed(payload):
+                service.schedule(service.on_payment_failed(order_id, payments.status_of(payload)))
         return web.Response(status=200, text="ok")
 
     async def health(_: web.Request) -> web.Response:

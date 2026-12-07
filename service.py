@@ -96,6 +96,58 @@ async def on_payment_paid(bot: Bot, order_id: int, payment_id: str | None = None
     return True
 
 
+def order_is_test(order_id: int) -> bool:
+    o = db.get_order(order_id)
+    return bool(o and o["via"] == "rollypay_test")
+
+
+async def on_payment_failed(order_id: int, status: str) -> None:
+    """RollyPay: canceled/expired — деньги не получены. Закрываем «висящий» заказ.
+    Поздняя оплата (paid после expired) всё равно пройдёт через on_payment_paid: он такие заказы не отбрасывает."""
+    order = db.get_order(order_id)
+    if not order or order["status"] not in ("new", "awaiting"):
+        return
+    db.set_order_status(order_id, "expired" if status == "expired" else "canceled")
+    log.info("order %s → %s (rollypay)", order_id, status)
+
+
+async def revoke_user(uid: int) -> bool:
+    """Отключить доступ пользователю: удалить из панели Marzban и погасить его подписки.
+    True — если ключ в панели был и удалён."""
+    revoked = False
+    if marzban.enabled():
+        name = marzban.username_for(uid)
+        try:
+            if await marzban.client().get_user(name):
+                await marzban.client().remove_user(name)
+                revoked = True
+        except Exception as e:  # noqa: BLE001
+            log.warning("revoke %s: %s", name, e)
+    db.deactivate_user_subs(uid)
+    return revoked
+
+
+async def on_payment_reversed(bot: Bot, order_id: int, payment_id: str | None, status: str) -> None:
+    """RollyPay: refunded/chargeback по оплаченному платежу — деньги вернули клиенту, доступ гасим.
+    Идемпотентно: повторный колбэк по тому же заказу ничего не делает."""
+    order = db.get_order(order_id)
+    if not order or order["status"] in ("refunded", "chargeback"):
+        return
+    db.set_order_status(order_id, status)
+    uid = order["user_id"]
+    what = "чарджбек" if status == "chargeback" else "возврат"
+    sub = db.get_latest_sub(uid)
+    if sub and sub["order_id"] == order_id:
+        revoked = await revoke_user(uid)
+        await safe_send(bot, uid, texts.t(db.get_lang(uid), "sub_revoked", oid=order_id, what=what))
+        tail = ("доступ отключён автоматически" if revoked
+                else f"в панели ключа не было; при необходимости /revoke {uid}")
+    else:
+        tail = f"подписка привязана к другому заказу — проверьте вручную (/revoke {uid})"
+    await notify_admins(bot, f"🚫 <b>Возврат средств по заказу #{order_id}</b> ({what}, RollyPay)\n"
+                            + order_brief(order, status) + "\n" + tail)
+
+
 async def grant_device(bot: Bot, uid: int, order_id: int, admin_id: int) -> None:
     devices = db.add_devices(uid, 1, DEVICES_MAX)
     if order_id:

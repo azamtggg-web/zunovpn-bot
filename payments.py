@@ -9,7 +9,7 @@ import uuid
 
 import aiohttp
 
-from config import ROLLY_API_KEY, ROLLY_API_URL, ROLLY_SIGNING_SECRET, ROLLY_TEST
+from config import ROLLY_API_KEY, ROLLY_API_URL, ROLLY_SIGNING_SECRET, ROLLY_SUCCESS_URL, ROLLY_TEST
 
 log = logging.getLogger("rolly")
 
@@ -19,8 +19,10 @@ def _headers() -> dict:
             "Content-Type": "application/json"}
 
 
-async def create_payment(*, amount: int, order_id: str, description: str, chat_id: int) -> dict | None:
-    """Возвращает словарь ответа RollyPay (как минимум pay_url, payment_id) или None при ошибке."""
+async def create_payment(*, amount: int, order_id: str, description: str, chat_id: int,
+                         test: bool = False) -> dict | None:
+    """Возвращает словарь ответа RollyPay (как минимум pay_url, payment_id) или None при ошибке.
+    test=True — sandbox-платёж на той же кассе, без денег (см. /paytest)."""
     body = {
         "amount": f"{amount:.2f}",
         "payment_currency": "RUB",
@@ -29,7 +31,10 @@ async def create_payment(*, amount: int, order_id: str, description: str, chat_i
         "customer_id": f"tg:{chat_id}",
         "metadata": {"chat_id": chat_id, "order_ref": order_id},
     }
-    if ROLLY_TEST:
+    if ROLLY_SUCCESS_URL:   # после оплаты вернуть клиента в бота
+        body["success_redirect_url"] = ROLLY_SUCCESS_URL
+        body["fail_redirect_url"] = ROLLY_SUCCESS_URL
+    if ROLLY_TEST or test:
         body["test"] = True
     try:
         async with aiohttp.ClientSession() as s:
@@ -71,6 +76,29 @@ def verify_signature(timestamp: str, raw_body: bytes, signature: str) -> bool:
 
 def is_paid(payload: dict) -> bool:
     return payload.get("event_type") == "payment.paid" or payload.get("status") == "paid"
+
+
+FAILED_STATUSES = ("canceled", "expired")          # деньги не получены, платёж завершён
+REVERSED_STATUSES = ("refunded", "chargeback")     # деньги вернули ПОСЛЕ оплаты (поздний исход банка)
+
+
+def status_of(payload: dict) -> str:
+    return str(payload.get("status") or "").lower()
+
+
+def is_failed(payload: dict) -> bool:
+    return status_of(payload) in FAILED_STATUSES
+
+
+def is_reversed(payload: dict) -> bool:
+    return status_of(payload) in REVERSED_STATUSES
+
+
+def is_test(payload: dict, headers=None) -> bool:
+    """Sandbox-событие: поле test=true в теле или заголовок X-Test-Mode."""
+    if payload.get("test"):
+        return True
+    return str((headers or {}).get("X-Test-Mode", "")).lower() == "true"
 
 
 def payment_id_of(payload: dict) -> str | None:

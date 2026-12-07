@@ -88,7 +88,7 @@ for key in texts.T:
         texts.t(lng, key, uid=1, plan="p", devices=1, dw="x", expires="01.01.2030", days=1, dd="d", url="u",
                 host="h", oid=1, title="t", price="1", days_=1, dd_=1, status="s", n=1, n_paid=1, bonus="",
                 max=5, note="", badge="", save="", ptitle="pt", pdetails="pd", SUPPORT_CONTACT="@s", SUPPORT_HOURS="24/7",
-            gb=40, traffic="t", dev=1, rows="r", code="X")
+            gb=40, traffic="t", dev=1, rows="r", code="X", what="w")
 print("тексты: OK")
 
 print("\n=== промокоды ===")
@@ -115,3 +115,18 @@ print(screens.manual_pay_screen(lang, o2))
 db.kv_set("k", "v")
 assert db.kv_get("k") == "v" and db.kv_get("nope", "d") == "d"
 print("промокоды: OK")
+
+# ── RollyPay: классификация событий вебхука (по status, как требует документация) ──
+import payments  # noqa: E402
+
+assert payments.status_of({"status": "PAID"}) == "paid"
+assert payments.is_paid({"event_type": "payment.paid"}) and payments.is_paid({"status": "paid"})
+assert payments.is_failed({"event_type": "payment.expired", "status": "expired"})
+assert payments.is_failed({"status": "canceled"})
+assert payments.is_reversed({"status": "chargeback"})
+assert payments.is_reversed({"event_type": "payment.refunded", "status": "refunded"})
+assert not payments.is_paid({"status": "refunded"}) and not payments.is_failed({"status": "processing"})
+assert payments.is_test({"test": True}) and payments.is_test({}, {"X-Test-Mode": "true"})
+assert not payments.is_test({"test": False}, {}) and not payments.is_test({})
+assert _order_id_from({"order_id": "zunovpn-42", "status": "paid"}) == 42
+print("rollypay: классификация событий OK")
