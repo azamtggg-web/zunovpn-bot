@@ -133,16 +133,19 @@ async def send_gate(bot: Bot, uid: int, lang: str) -> None:
                            disable_web_page_preview=True)
 
 
-async def require(bot: Bot, uid: int, lang: str) -> bool:
+async def require(bot: Bot, uid: int, lang: str, force: bool = False) -> bool:
     """True — можно работать с ботом. Иначе показывает экран подписки и возвращает False.
-    Админы проходят всегда; подписка запоминается в БД, чтобы не дёргать API на каждом сообщении."""
+    Админы проходят всегда; подписка кэшируется в БД (users.channel_ok), чтобы не дёргать API на каждом
+    сообщении. force=True — живая перепроверка (используем при входе в покупку: если человек отписался,
+    кэш сбрасывается и бот снова просит подписку)."""
     if not config.REQUIRE_CHANNEL_SUB or not enabled() or uid in config.ADMIN_IDS:
         return True
-    if db.get_channel_ok(uid):
+    if not force and db.get_channel_ok(uid):
         return True
     if await is_subscribed(bot, uid):
         db.set_channel_ok(uid, True)
         return True
+    db.set_channel_ok(uid, False)
     await send_gate(bot, uid, lang)
     return False
 

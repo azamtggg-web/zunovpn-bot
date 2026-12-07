@@ -340,7 +340,7 @@ async def cb_chcheck(cb: CallbackQuery, bot: Bot):
 @router.callback_query(F.data == "plans")
 async def cb_plans(cb: CallbackQuery, bot: Bot):
     lang = L(cb.from_user.id)
-    if not await channel.require(bot, cb.from_user.id, lang):
+    if not await channel.require(bot, cb.from_user.id, lang, force=True):
         return await cb.answer()
     await edit(cb, screens.plans_screen(lang), kb.plans(lang))
 
@@ -370,7 +370,7 @@ async def cb_buy(cb: CallbackQuery, bot: Bot):
     pid = cb.data.split(":", 1)[1]
     uid = cb.from_user.id
     lang = L(uid)
-    if not await channel.require(bot, uid, lang):
+    if not await channel.require(bot, uid, lang, force=True):
         return await cb.answer()
     if pid == DEVICE_ADDON_ID:
         title, price = "+1 устройство", DEVICE_ADDON_PRICE
