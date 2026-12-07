@@ -83,6 +83,10 @@ T = {
     "channel_check_btn": {"ru": "✅ Я подписался", "en": "✅ I subscribed"},
     "channel_still": {"ru": "Пока не вижу подписки. Нажмите «📢 Подписаться», затем вернитесь и попробуйте снова.",
                       "en": "I don't see your subscription yet. Tap “Subscribe”, then come back and try again."},
+    "channel_back_to_pay": {
+        "ru": "↩️ Возвращаем вас к оплате — нажмите «Оплатить» ещё раз:",
+        "en": "↩️ Back to checkout — tap “Pay” once more:",
+    },
     "channel_thanks": {"ru": "🎉 Спасибо! Все разделы открыты.", "en": "🎉 Thanks! All sections unlocked."},
     "need_sub_alert": {"ru": "🔒 Раздел доступен при активной подписке", "en": "🔒 This section requires an active subscription"},
     "need_sub": {

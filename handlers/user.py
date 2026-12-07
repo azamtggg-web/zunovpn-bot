@@ -317,9 +317,12 @@ async def cb_menu(cb: CallbackQuery, bot: Bot):
     await edit(cb, screens.main_screen(cb.from_user.id, lang), kb.main_inline(lang, cb.from_user.id))
 
 
+_pending_buy: dict[int, str] = {}   # uid -> plan_id: что человек пытался оплатить, когда упёрся в подписку
+
+
 @router.callback_query(F.data == "chcheck")
 async def cb_chcheck(cb: CallbackQuery, bot: Bot):
-    """«✅ Я подписался» — перепроверяем подписку на канал и открываем бота."""
+    """«✅ Я подписался» — перепроверяем подписку на канал и возвращаем туда, где человек остановился."""
     uid, lang = cb.from_user.id, L(cb.from_user.id)
     if await channel.is_subscribed(bot, uid):
         db.set_channel_ok(uid, True)
@@ -328,7 +331,14 @@ async def cb_chcheck(cb: CallbackQuery, bot: Bot):
         except TelegramAPIError:
             pass
         await cb.answer(texts.t(lang, "channel_thanks"))
-        await send_main(bot, uid)
+        pid = _pending_buy.pop(uid, None)
+        if pid and pid in PLAN_BY_ID:   # возвращаем к оплате того же тарифа
+            await bot.send_message(uid, texts.t(lang, "channel_back_to_pay"),
+                                   disable_web_page_preview=True)
+            await bot.send_message(uid, screens.plan_screen(lang, pid),
+                                   reply_markup=kb.plan_confirm(lang, pid), disable_web_page_preview=True)
+        else:
+            await send_main(bot, uid)
     else:
         await cb.answer(texts.t(lang, "channel_still"), show_alert=True)
 
@@ -366,6 +376,7 @@ async def cb_buy(cb: CallbackQuery, bot: Bot):
     uid = cb.from_user.id
     lang = L(uid)
     if not await channel.require(bot, uid, lang, force=True):
+        _pending_buy[uid] = pid      # запоминаем, что оплачивали — вернём сюда после подписки
         return await cb.answer()
     if pid == DEVICE_ADDON_ID:
         title, price = "+1 устройство", DEVICE_ADDON_PRICE
