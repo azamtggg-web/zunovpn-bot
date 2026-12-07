@@ -66,6 +66,12 @@ T = {
     "tier_premium_feat2": {"ru": "🚀 Максимальная скорость на сервере", "en": "🚀 Maximum server speed"},
     "tier_premium_feat3": {"ru": "🎧 YouTube, TikTok, Telegram — без лагов", "en": "🎧 YouTube, TikTok, Telegram — no lag"},
     "tier_choose": {"ru": "⬇️ <b>Выберите срок подписки:</b>", "en": "⬇️ <b>Choose your subscription period:</b>"},
+    "ch_outage": {"ru": "🔴 <b>Сбой в работе {BRAND}</b>\n\nСервер временно недоступен. Мы уже разбираемся — о восстановлении сообщим здесь, в канале.\n\nЕсли подключение не работает, просто подождите: ключ и срок подписки сохранятся, потерянное время компенсируем.",
+                    "en": "🔴 <b>{BRAND} service disruption</b>\n\nThe server is temporarily unavailable. We are on it — recovery will be announced here.\n\nYour key and subscription remain valid."},
+    "ch_recovery": {"ru": "🟢 <b>{BRAND} снова работает</b>\n\nСервер доступен, подключение восстановлено. Приносим извинения за перерыв — если что-то не подключается, напишите в поддержку.",
+                    "en": "🟢 <b>{BRAND} is back online</b>\n\nThe server is reachable again. Sorry for the interruption."},
+    "about_channel": {"ru": "> 📢 Наш канал: {url}", "en": "> 📢 Our channel: {url}"},
+    "channel_btn": {"ru": "📢 Канал", "en": "📢 Channel"},
     "traffic_limited": {"ru": "безлимит, но ≤ {gb} ГБ в день", "en": "unlimited, but ≤ {gb} GB per day"},
     "traffic_unlimited": {"ru": "без ограничений", "en": "unlimited"},
     "plans_quote": {"ru": "<b>Безлимитный трафик в каждом пакете. Ты выбираешь только срок и количество устройств.</b>",
@@ -279,6 +285,9 @@ ADMIN_HELP = (
     "Команды:\n"
     "/orders — заказы, ждущие обработки\n"
     "/delorder &lt;id&gt; — удалить заказ без ключа\n"
+    "/post — опубликовать сообщение в канал (отправьте его боту)\n"
+    "/postready — готовые посты для канала одной кнопкой\n"
+    "/channel — проверить подключение канала\n"
     "/stats — статистика\n"
     "/users — последние пользователи\n"
     "/grant &lt;user_id&gt; &lt;plan&gt; — выдать доступ вручную (тест/подарок)\n"

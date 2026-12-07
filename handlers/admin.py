@@ -8,7 +8,7 @@ from aiogram.filters import BaseFilter, Command, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.exceptions import TelegramAPIError
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 import db
 import keyboards as kb
@@ -45,6 +45,7 @@ class AdminStates(StatesGroup):
     waiting_broadcast = State()
     waiting_broadcast_confirm = State()
     waiting_reply = State()
+    waiting_post = State()
 
 
 # ── меню ──
@@ -230,6 +231,74 @@ async def cmd_delorder(m: Message):
     await m.answer(f"🗑 Заказ №{oid} удалён\n"
                    f"Пользователь: <code>{row['user_id']}</code> · тариф <code>{row['plan_id']}</code> · "
                    f"{row['amount']} ₽ · статус <code>{row['status']}</code>")
+
+
+@router.message(Command("channel"), IsAdmin())
+async def cmd_channel(m: Message, bot: Bot):
+    """/channel — проверить, подключён ли канал и может ли бот в него писать."""
+    import channel as ch
+    if not ch.enabled():
+        return await m.answer("📢 Канал не подключён.\n\nДобавьте в <code>.env</code> и на Render:\n"
+                              "<code>CHANNEL_ID</code> — ID канала (например <code>@zunovpn</code> или <code>-100…</code>)\n"
+                              "<code>CHANNEL_LINK</code> — ссылка <code>https://t.me/…</code> для кнопки в боте")
+    info = await ch.chat_info(bot)
+    if not info.get("ok"):
+        return await m.answer(f"⚠️ Канал <code>{config.CHANNEL_ID}</code> недоступен:\n<code>{info.get('reason')}</code>\n\n"
+                              "Проверьте, что бот добавлен администратором канала с правом «Публикация сообщений».")
+    st = "✅ бот может публиковать" if info.get("can_post") else "⛔ у бота НЕТ права публиковать сообщения"
+    await m.answer(f"📢 Канал подключён\n\nНазвание: <b>{info.get('title')}</b>\n"
+                   f"Тип: <code>{info.get('type')}</code> · бот: <code>{info.get('bot_status')}</code>\n{st}")
+
+
+@router.message(Command("post"), IsAdmin())
+async def cmd_post(m: Message, state: FSMContext):
+    """/post — опубликовать любое сообщение в канал от имени бота (без «переслано от владельца»)."""
+    import channel as ch
+    if not ch.enabled():
+        return await cmd_channel(m, m.bot)
+    await state.set_state(AdminStates.waiting_post)
+    await m.answer("📢 Отправьте сообщение, которое нужно опубликовать в канал.\n\n"
+                   "Можно текст, фото, видео или кружок — бот скопирует его в канал как есть.\n"
+                   "Форматирование Telegram (жирный, курсив, ссылки) сохранится.\n\n/cancel — отмена.")
+
+
+@router.message(StateFilter(AdminStates.waiting_post), IsAdmin(), Command("cancel"))
+async def post_cancel(m: Message, state: FSMContext):
+    await state.clear()
+    await m.answer("Отменено.")
+
+
+@router.message(StateFilter(AdminStates.waiting_post), IsAdmin())
+async def post_got(m: Message, state: FSMContext, bot: Bot):
+    import channel as ch
+    if await ch.copy(bot, m.chat.id, m.message_id):
+        await state.clear()
+        await m.answer("✅ Опубликовано в канале.")
+    else:
+        await m.answer("⚠️ Не удалось опубликовать. Проверьте канал командой /channel.")
+
+
+@router.message(Command("postready"), IsAdmin())
+async def cmd_postready(m: Message):
+    """/postready — готовые посты: публикуются одной кнопкой."""
+    import channel as ch
+    if not ch.enabled():
+        return await cmd_channel(m, m.bot)
+    rows = [[InlineKeyboardButton(text=title, callback_data=f"chpost:{key}")] for key, (title, _) in ch.READY_POSTS.items()]
+    await m.answer("📢 Готовые посты — нажмите, чтобы опубликовать:", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+
+
+@router.callback_query(F.data.startswith("chpost:"), cb_is_admin)
+async def cb_chpost(cb: CallbackQuery, bot: Bot):
+    import channel as ch
+    key = cb.data.split(":", 1)[1]
+    item = ch.READY_POSTS.get(key)
+    if not item:
+        return await cb.answer("Нет такого поста", show_alert=True)
+    if await ch.post(bot, item[1]):
+        await cb.answer(f"✅ «{item[0]}» опубликовано", show_alert=True)
+    else:
+        await cb.answer("⚠️ Не удалось опубликовать", show_alert=True)
 
 
 @router.message(Command("stats"), IsAdmin())

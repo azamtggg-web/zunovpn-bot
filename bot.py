@@ -63,6 +63,10 @@ async def on_startup(bot: Bot) -> None:
     import dashboard
     if dashboard.enabled():
         asyncio.create_task(dashboard.sampler_loop())   # метрики VPN-сервера для живой панели
+    import channel
+    if channel.enabled():
+        asyncio.create_task(channel.watch_loop(bot))   # пост в канал при сбое/восстановлении сервера
+        log.info("Канал: автопостинг включён (%s)", config.CHANNEL_ID)
     asyncio.create_task(hf_store.keepalive_loop())
     me = await bot.me()
     log.info("Бот @%s запущен. Админы: %s", me.username, sorted(config.ADMIN_IDS))

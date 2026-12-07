@@ -38,6 +38,12 @@ hist_mem: deque = deque(maxlen=_HIST)
 hist_online: deque = deque(maxlen=_HIST)
 hist_rx: deque = deque(maxlen=_HIST)
 hist_tx: deque = deque(maxlen=_HIST)
+_server_ok: bool | None = None     # последнее известное состояние VPN-сервера
+
+
+def last_server_ok() -> bool | None:
+    """True/False — сервер доступен/недоступен, None — ещё не проверяли. Использует channel.watch_loop."""
+    return _server_ok
 
 
 def enabled() -> bool:
@@ -169,7 +175,9 @@ async def sampler_loop(interval: int = 60) -> None:
     """Фоновый сбор метрик сервера: CPU, память, онлайн, скорость — для графика истории."""
     while True:
         try:
+            global _server_ok
             v = await _vpn(full=False)
+            _server_ok = bool(v.get("ok"))
             if v.get("ok") and v.get("cpu") is not None:
                 hist_ts.append(int(time.time()))
                 hist_cpu.append(round(float(v.get("cpu") or 0), 1))

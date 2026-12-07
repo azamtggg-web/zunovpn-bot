@@ -237,7 +237,7 @@ async def cmd_sections(m: Message, bot: Bot):
     elif cmd == "support":
         await bot.send_message(uid, texts.t(lang, "support"), disable_web_page_preview=True)
     elif cmd == "about":
-        await bot.send_message(uid, texts.t(lang, "about"), reply_markup=kb.about(lang),
+        await bot.send_message(uid, screens.about_text(lang), reply_markup=kb.about(lang),
                                disable_web_page_preview=True)
     elif cmd == "devices":
         await show_devices(bot, uid, lang)
@@ -441,7 +441,7 @@ async def cb_support(cb: CallbackQuery, bot: Bot):
 async def cb_about(cb: CallbackQuery, bot: Bot):
     await cb.answer()
     lang = L(cb.from_user.id)
-    await bot.send_message(cb.from_user.id, texts.t(lang, "about"), reply_markup=kb.about(lang),
+    await bot.send_message(cb.from_user.id, screens.about_text(lang), reply_markup=kb.about(lang),
                            disable_web_page_preview=True)
 
 

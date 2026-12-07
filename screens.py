@@ -103,6 +103,15 @@ def key_message(uid: int) -> str | None:
     return f"<code>{escape(sub['key_text'])}</code>"
 
 
+def about_text(lang: str) -> str:
+    """Текст «О сервисе» + строка про канал, если он подключён."""
+    import channel
+    base = t(lang, "about")
+    if channel.link():
+        base += "\n" + t(lang, "about_channel", url=channel.link())
+    return base
+
+
 def plans_screen(lang: str) -> str:
     """Шаг 1: «Покупка подписки» — что получаете + выбор уровня."""
     return "\n".join([

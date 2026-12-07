@@ -55,9 +55,14 @@ def main_inline(lang: str, uid: int | None = None) -> InlineKeyboardMarkup:
 
 
 def about(lang: str) -> InlineKeyboardMarkup:
-    """Кнопки под «О сервисе»: документы."""
+    """Кнопки под «О сервисе»: документы + канал (если ссылка задана)."""
+    import channel
     L = LABELS[lang]
-    return mk([[ib(L["offer"], "doc:offer"), ib(L["privacy"], "doc:privacy")], back(lang)])
+    rows = [[ib(L["offer"], "doc:offer"), ib(L["privacy"], "doc:privacy")]]
+    if channel.link():
+        rows.append([InlineKeyboardButton(text=t(lang, "channel_btn"), url=channel.link())])
+    rows.append(back(lang))
+    return mk(rows)
 
 
 def main_inline_full(lang: str, uid: int | None = None) -> InlineKeyboardMarkup:
