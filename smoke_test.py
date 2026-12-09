@@ -88,7 +88,7 @@ for key in texts.T:
         texts.t(lng, key, uid=1, plan="p", devices=1, dw="x", expires="01.01.2030", days=1, dd="d", url="u",
                 host="h", oid=1, title="t", price="1", days_=1, dd_=1, status="s", n=1, n_paid=1, bonus="",
                 max=5, note="", badge="", save="", ptitle="pt", pdetails="pd", SUPPORT_CONTACT="@s", SUPPORT_HOURS="24/7",
-            gb=40, traffic="t", dev=1, rows="r", code="X", what="w")
+            gb=40, traffic="t", dev=1, rows="r", code="X", what="w", link="l")
 print("тексты: OK")
 
 print("\n=== промокоды ===")

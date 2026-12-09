@@ -2,6 +2,7 @@
 """Бизнес-логика: подтверждение оплаты, выдача ключа / докупка устройств, уведомления админов, бонусы."""
 import asyncio
 import logging
+import config
 from html import escape
 
 from aiogram import Bot
@@ -175,6 +176,9 @@ async def deliver_key(bot: Bot, uid: int, lang: str, sub) -> None:
         text = texts.t(lang, "key_delivered", **fmt)
         if sub["key_text"]:
             text += f"\n<code>{escape(sub['key_text'])}</code>\n\n" + texts.t(lang, "key_connect_hint")
+        hy2 = db.row_get(sub, "hy2_text")
+        if hy2:   # Premium: запасной канал отдельной ссылкой (в подписке Marzban его нет)
+            text += "\n\n" + texts.t(lang, "key_hy2", link=escape(hy2))
         await bot.send_message(uid, text, disable_web_page_preview=True, reply_markup=kb.main_inline(lang, uid))
 
 
@@ -225,6 +229,27 @@ async def issue_key(bot: Bot, *, uid: int, plan_id: str, order_id: int | None,
     await _referral_bonus(bot, uid, order_id, plan.id)
 
 
+def hysteria2_link(username: str, muser: dict) -> str | None:
+    """hysteria2://<user>:<uuid>@host:port/?sni=… — пароль = UUID пользователя панели (так устроен мост
+    авторизации Hysteria2 на узле: пускает активных пользователей с data_limit=0, т.е. Premium)."""
+    if not config.HYSTERIA2_HOST or not muser:
+        return None
+    uuid = (((muser.get("proxies") or {}).get("vless") or {}).get("id")) or ""
+    if not uuid:
+        return None
+    sni = f"?sni={config.HYSTERIA2_SNI}" if config.HYSTERIA2_SNI else ""
+    return f"hysteria2://{username}:{uuid}@{config.HYSTERIA2_HOST}:{config.HYSTERIA2_PORT}/{sni}"
+
+
+async def _sync_hy2(uid: int, sub, muser: dict, limit_gb: int):
+    """Premium (безлимит) получает ссылку Hysteria2, Basic — нет (мост на узле пускает только data_limit=0)."""
+    want = hysteria2_link(marzban.username_for(uid), muser) if not limit_gb else None
+    if db.row_get(sub, "hy2_text") != want:
+        db.set_sub_hy2(uid, want)
+        sub = db.get_active_sub(uid)
+    return sub
+
+
 async def _panel_provision(uid: int, sub):
     """Создаёт пользователя VPN в Marzban (или продлевает срок) и сохраняет ссылку подписки как ключ."""
     m = marzban.client()
@@ -256,7 +281,7 @@ async def _panel_provision(uid: int, sub):
         except Exception as e:  # noqa: BLE001
             log.warning("reset_usage %s: %s", username, e)
     await m.set_expire(username, expire_ts)   # срок в панели = сроку подписки в боте (с учётом продлений)
-    return sub
+    return await _sync_hy2(uid, sub, muser, limit_gb)   # Premium → ссылка Hysteria2, Basic → убрать
 
 
 async def _referral_bonus(bot: Bot, uid: int, order_id: int | None, plan_id: str) -> None:

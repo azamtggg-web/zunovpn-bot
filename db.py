@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS subs (
     order_id     INTEGER,
     key_text     TEXT,
     key_file_id  TEXT,
+    hy2_text     TEXT,                       -- ссылка Hysteria2 (Premium)
     activated_at TEXT NOT NULL,
     expires_at   TEXT NOT NULL,
     active       INTEGER NOT NULL DEFAULT 1,
@@ -97,7 +98,8 @@ def init() -> None:
                       "ALTER TABLE users ADD COLUMN doc_version TEXT",
                       "ALTER TABLE users ADD COLUMN channel_ok INTEGER NOT NULL DEFAULT 0",
                       "ALTER TABLE orders ADD COLUMN promo_code TEXT",
-                      "ALTER TABLE orders ADD COLUMN promo_days INTEGER NOT NULL DEFAULT 0",):
+                      "ALTER TABLE orders ADD COLUMN promo_days INTEGER NOT NULL DEFAULT 0",
+                      "ALTER TABLE subs ADD COLUMN hy2_text TEXT",):
             try:
                 _conn.execute(stmt)
             except sqlite3.OperationalError:
@@ -401,6 +403,21 @@ def set_sub_key(uid: int, key_text: str) -> None:
     cur = _one("SELECT id FROM subs WHERE user_id=? AND active=1 ORDER BY id DESC LIMIT 1", uid)
     if cur:
         _q("UPDATE subs SET key_text=?, key_file_id=NULL WHERE id=?", key_text, cur["id"])
+
+
+def set_sub_hy2(uid: int, hy2_text: str | None) -> None:
+    """Ссылка Hysteria2 для активной подписки (Premium); None — убрать."""
+    cur = _one("SELECT id FROM subs WHERE user_id=? AND active=1 ORDER BY id DESC LIMIT 1", uid)
+    if cur:
+        _q("UPDATE subs SET hy2_text=? WHERE id=?", hy2_text, cur["id"])
+
+
+def row_get(row, key: str):
+    """Значение колонки из sqlite3.Row или dict; нет колонки — None (старые строки/фейки в тестах)."""
+    try:
+        return row[key]
+    except (KeyError, IndexError):
+        return None
 
 
 def deactivate_user_subs(uid: int) -> int:

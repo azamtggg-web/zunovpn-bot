@@ -97,6 +97,10 @@ MARZBAN_URL = _env("MARZBAN_URL")                 # например https://pan
 MARZBAN_ADMIN = _env("MARZBAN_ADMIN", "zuno")     # логин администратора панели
 MARZBAN_PASS = _env("MARZBAN_PASS")               # его пароль
 MARZBAN_INBOUND = _env("MARZBAN_INBOUND", "VLESS Reality")   # тег входящего подключения в xray-конфиге
+# Hysteria2 (UDP) — запасной канал для Premium: hysteria2://<user>:<uuid>@host:port/?sni=…
+HYSTERIA2_HOST = _env("HYSTERIA2_HOST", "")                   # пусто — канал не выдаётся
+HYSTERIA2_PORT = _env("HYSTERIA2_PORT", "443")
+HYSTERIA2_SNI = _env("HYSTERIA2_SNI", "")                     # SNI = имя LE-сертификата узла
 
 # порт веб-сервера: Render передаёт $PORT, HF Spaces ждёт 7860, локально 8080
 WEBHOOK_PORT = int(_env("WEBHOOK_PORT") or os.getenv("PORT") or ("7860" if os.getenv("SPACE_ID") else "8080"))

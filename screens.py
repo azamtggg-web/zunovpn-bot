@@ -80,6 +80,9 @@ def main_screen(uid: int, lang: str) -> str:
             + "<blockquote expandable>" + "\n".join(x for x in info if x) + "</blockquote>")
     if sub and sub["key_text"]:
         card += "\n\n" + t(lang, "key_header") + f"\n<code>{escape(sub['key_text'])}</code>"
+        hy2 = db.row_get(sub, "hy2_text")
+        if hy2:
+            card += "\n" + t(lang, "key_hy2_short") + f"\n<code>{escape(hy2)}</code>"
     return card
 
 
@@ -101,7 +104,11 @@ def key_message(uid: int) -> str | None:
     sub = db.get_active_sub(uid)
     if not sub or not sub["key_text"]:
         return None
-    return f"<code>{escape(sub['key_text'])}</code>"
+    out = f"<code>{escape(sub['key_text'])}</code>"
+    hy2 = db.row_get(sub, "hy2_text")
+    if hy2:
+        out += "\n" + f"<code>{escape(hy2)}</code>"
+    return out
 
 
 def about_text(lang: str) -> str:

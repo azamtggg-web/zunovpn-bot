@@ -176,6 +176,18 @@ T = {
         "ru": "🔌 Как подключиться — кнопка «🔁 Подключиться» в меню ниже.",
         "en": "🔌 How to connect — tap “🔁 Connect” in the menu below.",
     },
+    "key_hy2": {
+        "ru": ("⚡ <b>Premium — запасной канал Hysteria2</b> (UDP, выручает, если основной канал не отвечает):\n"
+               "<code>{link}</code>\n"
+               "Добавьте его в приложение (Hiddify / v2rayNG) отдельной конфигурацией."),
+        "en": ("⚡ <b>Premium — backup Hysteria2 channel</b> (UDP; helps if the main channel stops responding):\n"
+               "<code>{link}</code>\n"
+               "Add it in the app (Hiddify / v2rayNG) as a separate profile."),
+    },
+    "key_hy2_short": {
+        "ru": "⚡ Hysteria2 (запасной канал, Premium):",
+        "en": "⚡ Hysteria2 (backup channel, Premium):",
+    },
     "key_delivered_file": {
         "ru": ("🎉 <b>Оплата подтверждена - доступ открыт!</b>\n\n📦 Тариф: <b>{plan}</b>\n📅 Действует до: <b>{expires}</b>\n"
                "📱 Устройств: <b>{devices}</b>\n\n📎 Файл конфигурации - во вложении. Откройте его в приложении (Hiddify / WireGuard).\n\n"
