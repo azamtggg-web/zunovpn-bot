@@ -20,6 +20,7 @@ import config  # noqa: E402
 import db  # noqa: E402
 import service  # noqa: E402
 import channel  # noqa: E402
+import screens  # noqa: E402
 import texts  # noqa: E402
 
 assert config.REFERRAL_INVITEE_BONUS_DAYS == 3 and config.PROMO_ENABLED
@@ -154,19 +155,29 @@ async def main() -> None:
         async def set_expire(self, *a, **k): return {}
     marzban.MARZBAN_URL, marzban.MARZBAN_ADMIN, marzban.MARZBAN_PASS = "https://panel.test", "a", "b"
     marzban.client = lambda: FakePanel()
-    config.HYSTERIA2_HOST, config.HYSTERIA2_SNI = "138.124.79.69", "panel.test"
+    config.HYSTERIA2_HOST, config.HYSTERIA2_PORT, config.HYSTERIA2_SNI = "138.124.79.69", "443", "panel.test"
+    config.HYSTERIA2_DE_HOST, config.HYSTERIA2_DE_PORT, config.HYSTERIA2_DE_SNI = "147.45.39.188", "443", "de.test"
     prem = 5000000003
     db.upsert_user(U(prem, "prem"))
     await service.issue_key(bot, uid=prem, plan_id="p30", order_id=None, key_text=None, key_file_id=None, admin_id=1)
     s = db.get_active_sub(prem)
     assert s["hy2_text"] == ("hysteria2://zuno-5000000003:11111111-2222-3333-4444-555555555555@138.124.79.69:443/"
                              "?sni=panel.test"), s["hy2_text"]
-    assert "key_hy2" not in "" and "Hysteria2" in texts.t("ru", "key_hy2", link="x")
+    assert s["hy2_text_de"] == ("hysteria2://zuno-5000000003:11111111-2222-3333-4444-555555555555@147.45.39.188:443/"
+                                "?sni=de.test"), s["hy2_text_de"]
+    assert "Hysteria2" in texts.t("ru", "key_hy2", link="x") and "Германия" in texts.t("ru", "key_hy2_de", link="x")
+    key_card = screens.key_message(prem)
+    assert key_card and "Hysteria2 — Нидерланды" in key_card and "Hysteria2 — Германия" in key_card
+    # Уже существующий Premium получает DE-ссылку при нажатии «Мой ключ»/refresh_key.
+    db.set_sub_hy2_de(prem, None)
+    await service.refresh_key(prem)
+    assert db.row_get(db.get_active_sub(prem), "hy2_text_de") == s["hy2_text_de"]
     await service.issue_key(bot, uid=prem, plan_id="b30", order_id=None, key_text=None, key_file_id=None, admin_id=1)
     assert db.row_get(db.get_active_sub(prem), "hy2_text") is None
-    config.HYSTERIA2_HOST = ""
-    print("8) Premium → ссылка Hysteria2, при переходе на Basic — убрана ✅")
-    config.HYSTERIA2_HOST = "138.124.79.69"
+    assert db.row_get(db.get_active_sub(prem), "hy2_text_de") is None
+    config.HYSTERIA2_HOST = config.HYSTERIA2_DE_HOST = ""
+    print("8) Premium → ссылки Hysteria2 NL + DE; при переходе на Basic обе убраны ✅")
+    config.HYSTERIA2_HOST, config.HYSTERIA2_DE_HOST = "138.124.79.69", "147.45.39.188"
     print("\nВСЕ ПРОВЕРКИ ПРОЙДЕНЫ")
 
 

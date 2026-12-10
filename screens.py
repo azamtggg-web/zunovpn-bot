@@ -83,6 +83,9 @@ def main_screen(uid: int, lang: str) -> str:
         hy2 = db.row_get(sub, "hy2_text")
         if hy2:
             card += "\n" + t(lang, "key_hy2_short") + f"\n<code>{escape(hy2)}</code>"
+        hy2_de = db.row_get(sub, "hy2_text_de")
+        if hy2_de:
+            card += "\n" + t(lang, "key_hy2_de_short") + f"\n<code>{escape(hy2_de)}</code>"
     return card
 
 
@@ -105,9 +108,13 @@ def key_message(uid: int) -> str | None:
     if not sub or not sub["key_text"]:
         return None
     out = f"<code>{escape(sub['key_text'])}</code>"
+    lang = db.get_lang(uid)
     hy2 = db.row_get(sub, "hy2_text")
     if hy2:
-        out += "\n" + f"<code>{escape(hy2)}</code>"
+        out += "\n" + t(lang, "key_hy2_short") + f"\n<code>{escape(hy2)}</code>"
+    hy2_de = db.row_get(sub, "hy2_text_de")
+    if hy2_de:
+        out += "\n" + t(lang, "key_hy2_de_short") + f"\n<code>{escape(hy2_de)}</code>"
     return out
 
 

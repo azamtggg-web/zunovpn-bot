@@ -178,10 +178,14 @@ async def refresh_key(uid: int) -> None:
     except Exception as e:  # noqa: BLE001
         log.warning("refresh_key %s: %s", uid, e)
         return
-    url = (muser or {}).get("subscription_url") or ""
+    if not muser:
+        return
+    url = muser.get("subscription_url") or ""
     if url and url != sub["key_text"]:
         db.set_sub_key(uid, url)
         log.info("refresh_key %s: ссылка подписки обновлена", uid)
+    # Подхватываем новые локационные ссылки Hysteria2 у уже существующих Premium-подписок.
+    await _sync_hy2(uid, sub, muser, plan_data_limit_gb(sub["plan_id"]))
 
 
 async def deliver_key(bot: Bot, uid: int, lang: str, sub) -> None:
@@ -198,8 +202,11 @@ async def deliver_key(bot: Bot, uid: int, lang: str, sub) -> None:
         if sub["key_text"]:
             text += f"\n<code>{escape(sub['key_text'])}</code>\n\n" + texts.t(lang, "key_connect_hint")
         hy2 = db.row_get(sub, "hy2_text")
-        if hy2:   # Premium: запасной канал отдельной ссылкой (в подписке Marzban его нет)
+        if hy2:   # Premium: Hysteria2 в Нидерландах (в подписку Marzban не входит)
             text += "\n\n" + texts.t(lang, "key_hy2", link=escape(hy2))
+        hy2_de = db.row_get(sub, "hy2_text_de")
+        if hy2_de:
+            text += "\n\n" + texts.t(lang, "key_hy2_de", link=escape(hy2_de))
         await bot.send_message(uid, text, disable_web_page_preview=True, reply_markup=kb.main_inline(lang, uid))
 
 
@@ -250,24 +257,35 @@ async def issue_key(bot: Bot, *, uid: int, plan_id: str, order_id: int | None,
     await _referral_bonus(bot, uid, order_id, plan.id)
 
 
-def hysteria2_link(username: str, muser: dict) -> str | None:
-    """hysteria2://<user>:<uuid>@host:port/?sni=… — пароль = UUID пользователя панели (так устроен мост
-    авторизации Hysteria2 на узле: пускает активных пользователей с data_limit=0, т.е. Premium)."""
-    if not config.HYSTERIA2_HOST or not muser:
+def hysteria2_link(username: str, muser: dict, *, host: str | None = None,
+                   port: str | None = None, sni: str | None = None) -> str | None:
+    """hysteria2://<user>:<uuid>@host:port/?sni=… — пароль = UUID пользователя панели.
+    Если параметры локации не переданы, используется основной (NL) узел."""
+    host = config.HYSTERIA2_HOST if host is None else host
+    port = config.HYSTERIA2_PORT if port is None else port
+    sni = config.HYSTERIA2_SNI if sni is None else sni
+    if not host or not muser:
         return None
     uuid = (((muser.get("proxies") or {}).get("vless") or {}).get("id")) or ""
     if not uuid:
         return None
-    sni = f"?sni={config.HYSTERIA2_SNI}" if config.HYSTERIA2_SNI else ""
-    return f"hysteria2://{username}:{uuid}@{config.HYSTERIA2_HOST}:{config.HYSTERIA2_PORT}/{sni}"
+    sni_query = f"?sni={sni}" if sni else ""
+    return f"hysteria2://{username}:{uuid}@{host}:{port}/{sni_query}"
 
 
 async def _sync_hy2(uid: int, sub, muser: dict, limit_gb: int):
-    """Premium (безлимит) получает ссылку Hysteria2, Basic — нет (мост на узле пускает только data_limit=0)."""
-    want = hysteria2_link(marzban.username_for(uid), muser) if not limit_gb else None
-    if db.row_get(sub, "hy2_text") != want:
-        db.set_sub_hy2(uid, want)
-        sub = db.get_active_sub(uid)
+    """Premium (безлимит) получает ссылки Hysteria2 для NL и DE; Basic — ни одной."""
+    username = marzban.username_for(uid)
+    premium = not limit_gb  # мост на каждом узле пускает только data_limit=0
+    want_nl = hysteria2_link(username, muser) if premium else None
+    want_de = hysteria2_link(username, muser, host=config.HYSTERIA2_DE_HOST,
+                             port=config.HYSTERIA2_DE_PORT, sni=config.HYSTERIA2_DE_SNI) if premium else None
+    if db.row_get(sub, "hy2_text") != want_nl:
+        db.set_sub_hy2(uid, want_nl)
+        sub = db.get_active_sub(uid) or sub
+    if db.row_get(sub, "hy2_text_de") != want_de:
+        db.set_sub_hy2_de(uid, want_de)
+        sub = db.get_active_sub(uid) or sub
     return sub
 
 

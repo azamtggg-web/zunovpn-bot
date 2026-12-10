@@ -47,7 +47,8 @@ CREATE TABLE IF NOT EXISTS subs (
     order_id     INTEGER,
     key_text     TEXT,
     key_file_id  TEXT,
-    hy2_text     TEXT,                       -- ссылка Hysteria2 (Premium)
+    hy2_text     TEXT,                       -- ссылка Hysteria2 (Premium, Нидерланды)
+    hy2_text_de  TEXT,                       -- ссылка Hysteria2 (Premium, Германия)
     activated_at TEXT NOT NULL,
     expires_at   TEXT NOT NULL,
     active       INTEGER NOT NULL DEFAULT 1,
@@ -99,7 +100,8 @@ def init() -> None:
                       "ALTER TABLE users ADD COLUMN channel_ok INTEGER NOT NULL DEFAULT 0",
                       "ALTER TABLE orders ADD COLUMN promo_code TEXT",
                       "ALTER TABLE orders ADD COLUMN promo_days INTEGER NOT NULL DEFAULT 0",
-                      "ALTER TABLE subs ADD COLUMN hy2_text TEXT",):
+                      "ALTER TABLE subs ADD COLUMN hy2_text TEXT",
+                      "ALTER TABLE subs ADD COLUMN hy2_text_de TEXT",):
             try:
                 _conn.execute(stmt)
             except sqlite3.OperationalError:
@@ -406,10 +408,17 @@ def set_sub_key(uid: int, key_text: str) -> None:
 
 
 def set_sub_hy2(uid: int, hy2_text: str | None) -> None:
-    """Ссылка Hysteria2 для активной подписки (Premium); None — убрать."""
+    """Ссылка Hysteria2 для активной подписки Premium в Нидерландах; None — убрать."""
     cur = _one("SELECT id FROM subs WHERE user_id=? AND active=1 ORDER BY id DESC LIMIT 1", uid)
     if cur:
         _q("UPDATE subs SET hy2_text=? WHERE id=?", hy2_text, cur["id"])
+
+
+def set_sub_hy2_de(uid: int, hy2_text: str | None) -> None:
+    """Ссылка Hysteria2 для активной подписки Premium в Германии; None — убрать."""
+    cur = _one("SELECT id FROM subs WHERE user_id=? AND active=1 ORDER BY id DESC LIMIT 1", uid)
+    if cur:
+        _q("UPDATE subs SET hy2_text_de=? WHERE id=?", hy2_text, cur["id"])
 
 
 def row_get(row, key: str):
