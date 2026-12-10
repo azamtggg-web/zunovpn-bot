@@ -165,7 +165,28 @@ async def grant_device(bot: Bot, uid: int, order_id: int, admin_id: int) -> None
                     reply_markup=kb.main_inline(lang, uid))
 
 
+async def refresh_key(uid: int) -> None:
+    """Сверяет сохранённую ссылку подписки с панелью: после переезда/пересоздания пользователя
+    в панели старая ссылка даёт 404 — заменяем на актуальную (UUID при этом не меняется)."""
+    if not marzban.enabled():
+        return
+    sub = db.get_active_sub(uid)
+    if not sub or not sub["key_text"] or sub["key_file_id"]:
+        return
+    try:
+        muser = await marzban.client().get_user(marzban.username_for(uid))
+    except Exception as e:  # noqa: BLE001
+        log.warning("refresh_key %s: %s", uid, e)
+        return
+    url = (muser or {}).get("subscription_url") or ""
+    if url and url != sub["key_text"]:
+        db.set_sub_key(uid, url)
+        log.info("refresh_key %s: ссылка подписки обновлена", uid)
+
+
 async def deliver_key(bot: Bot, uid: int, lang: str, sub) -> None:
+    await refresh_key(uid)
+    sub = db.get_active_sub(uid) or sub
     p = PLAN_BY_ID.get(sub["plan_id"])
     fmt = dict(plan=p.title if p else sub["plan_id"], expires=screens.fmt_date(sub["expires_at"]),
                devices=sub["devices"])

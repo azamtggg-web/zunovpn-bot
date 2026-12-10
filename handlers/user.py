@@ -87,6 +87,7 @@ async def remove_reply_kb(bot: Bot, chat_id: int) -> None:
 
 async def send_key(bot: Bot, chat_id: int, uid: int, lang: str) -> None:
     """Ключ отдельным сообщением-кодом: у такого сообщения Telegram показывает кнопку «копировать»."""
+    await service.refresh_key(uid)
     key = screens.key_message(uid)
     if key:
         await bot.send_message(chat_id, texts.t(lang, "key_header"))
