@@ -1,0 +1,170 @@
+# -*- coding: utf-8 -*-
+"""Асинхронный клиент Remnawave API v3 (проверено по контракту 3.4.11)."""
+from __future__ import annotations
+
+import json
+import logging
+from datetime import datetime, timezone
+from urllib.parse import quote
+
+import aiohttp
+
+from config import REMNAWAVE_API_TOKEN, REMNAWAVE_SQUAD_UUID, REMNAWAVE_URL
+
+log = logging.getLogger("remnawave")
+
+
+class RemnawaveError(RuntimeError):
+    """Ошибка запроса к Remnawave API."""
+
+
+def enabled() -> bool:
+    """Автовыдача включена только при наличии URL, API-токена и UUID сквада."""
+    return bool(REMNAWAVE_URL and REMNAWAVE_API_TOKEN and REMNAWAVE_SQUAD_UUID)
+
+
+def username_for(uid: int) -> str:
+    """Стабильный username магазина; API v3 использует числовой id в user-scoped запросах."""
+    return f"tg_{int(uid)}"
+
+
+def as_utc_iso(value: str | datetime) -> str:
+    """Привести дату подписки к ISO-8601 UTC, который принимает Remnawave."""
+    dt = datetime.fromisoformat(value) if isinstance(value, str) else value
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+class Remnawave:
+    def __init__(self, base_url: str = REMNAWAVE_URL, token: str = REMNAWAVE_API_TOKEN,
+                 squad_uuid: str = REMNAWAVE_SQUAD_UUID):
+        self.base = (base_url or "").rstrip("/")
+        self.token = (token or "").strip()
+        self.squad_uuid = (squad_uuid or "").strip()
+
+    async def _request(self, method: str, path: str, *, json_body=None, params=None,
+                       allow_404: bool = False):
+        if not self.base:
+            raise RemnawaveError("REMNAWAVE_URL не задан")
+        if not self.token:
+            raise RemnawaveError("REMNAWAVE_API_TOKEN не задан")
+        headers = {
+            "Authorization": f"Bearer {self.token}",
+            "Accept": "application/json",
+        }
+        timeout = aiohttp.ClientTimeout(total=25)
+        url = f"{self.base}{path}"
+        try:
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.request(method, url, json=json_body, params=params, headers=headers) as response:
+                    body = await response.text()
+                    if allow_404 and response.status == 404:
+                        return None
+                    if not 200 <= response.status < 300:
+                        detail = body[:300].replace("\n", " ")
+                        raise RemnawaveError(f"{method} {path}: HTTP {response.status} {detail}")
+                    if not body:
+                        return {}
+                    try:
+                        data = json.loads(body)
+                    except json.JSONDecodeError as exc:
+                        raise RemnawaveError(f"{method} {path}: ответ API не является JSON") from exc
+                    # В Remnawave v3 часть ответов возвращается как {"response": {...}}.
+                    return data.get("response", data) if isinstance(data, dict) else data
+        except RemnawaveError:
+            raise
+        except (aiohttp.ClientError, TimeoutError) as exc:
+            raise RemnawaveError(f"{method} {path}: {type(exc).__name__}") from exc
+
+    async def get_user(self, username: str) -> dict | None:
+        encoded = quote(str(username), safe="")
+        return await self._request("GET", f"/api/users/by-username/{encoded}", allow_404=True)
+
+    async def create_user(self, *, username: str, expire_at: str | datetime,
+                          traffic_limit_bytes: int, hwid_device_limit: int,
+                          telegram_id: int, description: str | None = None) -> dict:
+        if not self.squad_uuid:
+            raise RemnawaveError("REMNAWAVE_SQUAD_UUID не задан")
+        payload = {
+            "username": str(username),
+            "status": "ACTIVE",
+            "expireAt": as_utc_iso(expire_at),
+            "trafficLimitBytes": int(traffic_limit_bytes),
+            "trafficLimitStrategy": "NO_RESET",
+            "hwidDeviceLimit": int(hwid_device_limit),
+            "telegramId": int(telegram_id),
+            "activeInternalSquads": [self.squad_uuid],
+        }
+        if description:
+            payload["description"] = str(description)
+        return await self._request("POST", "/api/users", json_body=payload)
+
+    async def update_user(self, user_id: int, fields: dict) -> dict:
+        payload = dict(fields)
+        payload["id"] = int(user_id)
+        return await self._request("PATCH", "/api/users", json_body=payload)
+
+    async def extend_user(self, user_id: int, days: int) -> dict:
+        days = int(days)
+        if days < 1:
+            raise ValueError("days must be at least 1")
+        return await self._request("POST", f"/api/users/{int(user_id)}/actions/extend",
+                                   json_body={"days": days})
+
+    async def reset_traffic(self, user_id: int) -> dict:
+        return await self._request("POST", f"/api/users/{int(user_id)}/actions/reset-traffic")
+
+    async def remove_user(self, user_id: int) -> dict:
+        return await self._request("DELETE", f"/api/users/{int(user_id)}")
+
+    async def system_stats(self) -> dict:
+        return await self._request("GET", "/api/system/stats")
+
+    async def metadata(self) -> dict:
+        return await self._request("GET", "/api/system/metadata")
+
+    async def system_nodes_metrics(self) -> dict:
+        return await self._request("GET", "/api/system/nodes/metrics")
+
+    async def all_users(self, page_size: int = 1000) -> list[dict]:
+        """Получить пользователей панели через offset pagination, не более 1000 за запрос."""
+        page_size = max(1, min(int(page_size), 1000))
+        start = 0
+        result: list[dict] = []
+        while True:
+            page = await self._request("GET", "/api/users", params={"start": start, "size": page_size})
+            if not isinstance(page, dict):
+                break
+            users = page.get("users") or []
+            result.extend(users)
+            total = int(page.get("total") or 0)
+            if not users or len(users) < page_size or (total and start + len(users) >= total):
+                break
+            start += len(users)
+        return result
+
+
+_client: Remnawave | None = None
+
+
+def client() -> Remnawave:
+    global _client
+    if _client is None:
+        _client = Remnawave()
+    return _client
+
+
+async def sync_expire(uid: int, expires_at_iso: str) -> bool:
+    """Синхронизировать в панели точную дату после реферального бонуса/изменения срока."""
+    if not enabled():
+        return False
+    username = username_for(uid)
+    user = await client().get_user(username)
+    if not user:
+        return False
+    user_id = user.get("id")
+    if user_id is None:
+        raise RemnawaveError(f"у пользователя {username} отсутствует числовой id")
+    await client().update_user(int(user_id), {"expireAt": as_utc_iso(expires_at_iso)})
+    return True

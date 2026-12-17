@@ -14,7 +14,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 
 import db
 import keyboards as kb
-import marzban
+import remnawave
 import payments
 import screens
 import service
@@ -97,10 +97,14 @@ async def start_key_issue(bot: Bot, msg: Message, state: FSMContext, order_id: i
     plan = PLAN_BY_ID.get(plan_id)
     admin_id = msg.from_user.id if msg.from_user else 0
     if plan_id == DEVICE_ADDON_ID:
-        await service.grant_device(bot, uid, order_id, admin_id)
+        synced = await service.grant_device(bot, uid, order_id, admin_id)
+        if not synced:
+            return await msg.answer(f"⚠️ Оплата/выдача доп. устройства для {screens.user_tag(u)} "
+                                    f"(id <code>{uid}</code>) требует проверки: панель не подтвердила обновление. "
+                                    f"Заказ остаётся в работе, если он был оформлен.")
         return await msg.answer(f"📱 +1 устройство начислено: {screens.user_tag(u)} (id <code>{uid}</code>).")
-    if marzban.enabled():
-        # автовыдача: пользователь в панели Marzban создаётся сам, ключ уходит клиенту сразу
+    if remnawave.enabled():
+        # автовыдача: пользователь в панели Remnawave создаётся сам, ключ уходит клиенту сразу
         try:
             await service.issue_key(bot, uid=uid, plan_id=plan_id, order_id=order_id,
                                     key_text=None, key_file_id=None, admin_id=admin_id)
@@ -112,7 +116,7 @@ async def start_key_issue(bot: Bot, msg: Message, state: FSMContext, order_id: i
             return await msg.answer(f"✅ Ключ выдан автоматически: {screens.user_tag(u)} → "
                                     f"до {screens.fmt_date(sub['expires_at'])}"
                                     f"{f', заказ #{order_id} закрыт' if order_id else ''}.\n"
-                                    f"👤 Пользователь панели: <code>{marzban.username_for(uid)}</code>")
+                                    f"👤 Пользователь панели: <code>{remnawave.username_for(uid)}</code>")
     await state.set_state(AdminStates.waiting_key)
     await state.update_data(order_id=order_id, user_id=uid, plan_id=plan_id)
     who = f"{screens.user_tag(u)} (id <code>{uid}</code>)"
@@ -268,7 +272,7 @@ async def cmd_paytest(m: Message):
 
 @router.message(Command("revoke"), IsAdmin())
 async def cmd_revoke(m: Message):
-    """/revoke <user_id> — отключить доступ: удалить пользователя из панели Marzban и погасить подписки."""
+    """/revoke <user_id> — отключить доступ: удалить пользователя из панели Remnawave и погасить подписки."""
     parts = (m.text or "").split()
     uid = _int(parts[1]) if len(parts) > 1 else None
     if uid is None:
@@ -585,7 +589,7 @@ async def reply_send(m: Message, bot: Bot, state: FSMContext):
 @router.message(Command("wipe"), IsAdmin())
 async def cmd_wipe(m: Message):
     await m.answer("⚠️ <b>Удалить ВСЕ выданные ключи и подписки?</b>\n\n"
-                   "Будут удалены: пользователи в панели Marzban, все подписки и заказы в статусе «выдан/отклонён». "
+                   "Будут удалены: пользователи в панели Remnawave, все подписки и заказы в статусе «выдан/отклонён». "
                    "Пользователи бота и ожидающие оплаты заказы останутся.",
                    reply_markup=kb.wipe_confirm(), disable_web_page_preview=True)
 

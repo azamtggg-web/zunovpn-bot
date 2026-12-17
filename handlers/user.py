@@ -17,6 +17,7 @@ import db
 import keyboards as kb
 import legal
 import payments
+import remnawave
 import screens
 import service
 import texts
@@ -528,7 +529,14 @@ async def cb_check(cb: CallbackQuery, bot: Bot):
     order = db.get_order(oid)
     if not order or order["user_id"] != cb.from_user.id:
         return await cb.answer("—", show_alert=True)
-    if order["status"] in ("paid", "issued"):
+    if order["status"] == "issued":
+        return await cb.answer("✅" if lang != "ru" else "Оплата уже получена ✅")
+    if order["status"] == "paid":
+        if remnawave.enabled():
+            await cb.answer("🔄" if lang != "ru" else "Повторяем выдачу доступа…")
+            service.schedule(service.on_payment_paid(bot, oid, order["payment_id"]))
+            await edit(cb, texts.t(lang, "paid_wait_key", oid=oid))
+            return
         return await cb.answer("✅" if lang != "ru" else "Оплата уже получена ✅")
     if not order["payment_id"]:
         return await cb.answer("…" if lang != "ru" else "Платёж ещё не создавался — нажмите «Оплатить»", show_alert=True)

@@ -2,6 +2,7 @@
 """Бизнес-логика: подтверждение оплаты, выдача ключа / докупка устройств, уведомления админов, бонусы."""
 import asyncio
 import logging
+from contextlib import asynccontextmanager
 import config
 from html import escape
 
@@ -10,12 +11,65 @@ from aiogram.exceptions import TelegramAPIError
 
 import db
 import keyboards as kb
-import marzban
+import remnawave
 import screens
 import texts
 from config import ADMIN_IDS, DEVICES_MAX, DEVICE_ADDON_ID, GB, PLAN_BY_ID, PLANS, PROMO_ENABLED, REFERRAL_BONUS_DAYS, REFERRAL_INVITEE_BONUS_DAYS, TIER_BY_PLAN, plan_data_limit_gb, plan_devices
 
 log = logging.getLogger("service")
+
+# Дубли RollyPay иногда приходят одновременно. Блокируем повторную обработку одного заказа
+# в пределах процесса, не меняя схему SQLite/HF и сохраняя текущий статусный guard.
+_paid_order_locks: dict[int, asyncio.Lock] = {}
+_paid_order_lock_users: dict[int, int] = {}
+_paid_order_lock_guard = asyncio.Lock()
+_paid_user_locks: dict[int, asyncio.Lock] = {}
+_paid_user_lock_users: dict[int, int] = {}
+_paid_user_lock_guard = asyncio.Lock()
+
+
+@asynccontextmanager
+async def _serialize_paid_order(order_id: int):
+    async with _paid_order_lock_guard:
+        lock = _paid_order_locks.get(order_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            _paid_order_locks[order_id] = lock
+            _paid_order_lock_users[order_id] = 0
+        _paid_order_lock_users[order_id] += 1
+    try:
+        async with lock:
+            yield
+    finally:
+        async with _paid_order_lock_guard:
+            users = _paid_order_lock_users.get(order_id, 1) - 1
+            if users <= 0:
+                _paid_order_lock_users.pop(order_id, None)
+                _paid_order_locks.pop(order_id, None)
+            else:
+                _paid_order_lock_users[order_id] = users
+
+
+@asynccontextmanager
+async def _serialize_paid_user(uid: int):
+    async with _paid_user_lock_guard:
+        lock = _paid_user_locks.get(uid)
+        if lock is None:
+            lock = asyncio.Lock()
+            _paid_user_locks[uid] = lock
+            _paid_user_lock_users[uid] = 0
+        _paid_user_lock_users[uid] += 1
+    try:
+        async with lock:
+            yield
+    finally:
+        async with _paid_user_lock_guard:
+            users = _paid_user_lock_users.get(uid, 1) - 1
+            if users <= 0:
+                _paid_user_lock_users.pop(uid, None)
+                _paid_user_locks.pop(uid, None)
+            else:
+                _paid_user_lock_users[uid] = users
 
 
 async def safe_send(bot: Bot, chat_id: int, text: str, **kwargs) -> bool:
@@ -64,40 +118,53 @@ async def on_manual_paid(bot: Bot, order_id: int) -> None:
 
 
 async def on_payment_paid(bot: Bot, order_id: int, payment_id: str | None = None) -> bool:
-    """Платёж подтверждён (вебхук RollyPay или ручная проверка). Возвращает False, если заказ уже обработан."""
-    order = db.get_order(order_id)
-    if not order or order["status"] in ("paid", "issued"):
-        return False
-    if payment_id:
-        db.set_payment_id(order_id, payment_id)
-    db.set_order_status(order_id, "paid")
-    order = db.get_order(order_id)
-    uid, lang = order["user_id"], db.get_lang(order["user_id"])
+    """Подтвердить оплату идемпотентно и повторить автовыдачу, если прошлый вызов завершился ошибкой."""
+    async with _serialize_paid_order(order_id):
+        order = db.get_order(order_id)
+        if not order or order["status"] in ("issued", "refunded", "chargeback"):
+            return False
+        uid = int(order["user_id"])
+        # Две разные покупки одного клиента тоже сериализуются: одна точная дата подписки не затрёт другую.
+        async with _serialize_paid_user(uid):
+            order = db.get_order(order_id)
+            if not order or order["status"] in ("issued", "refunded", "chargeback"):
+                return False
+            retry = order["status"] == "paid"
+            if retry and not remnawave.enabled():
+                # В ручном режиме повторный webhook не должен снова слать то же уведомление.
+                return False
+            if payment_id:
+                db.set_payment_id(order_id, payment_id)
+            if not retry:
+                db.set_order_status(order_id, "paid")
+            order = db.get_order(order_id)
+            uid, lang = int(order["user_id"]), db.get_lang(order["user_id"])
 
-    # докупка устройства — ключ не нужен, начисляем сразу
-    if order["plan_id"] == DEVICE_ADDON_ID:
-        await grant_device(bot, uid, order_id, admin_id=0)
-        return True
+            # Докупка устройства — локальный маркер заказа защищает от повторного начисления.
+            if order["plan_id"] == DEVICE_ADDON_ID:
+                await grant_device(bot, uid, order_id, admin_id=0)
+                return True
 
-    if marzban.enabled():
-        # автовыдача: клиент получает ОДНО сообщение — карточка с ключом и меню под ней
-        try:
-            await issue_key(bot, uid=uid, plan_id=order["plan_id"], order_id=order_id,
-                            key_text=None, key_file_id=None, admin_id=0)
-            await notify_admins(bot, "💰 <b>Оплата получена (RollyPay) — ключ выдан автоматически</b>\n"
-                                    + order_brief(order, "авто-оплата"))
-        except Exception as e:  # noqa: BLE001
-            log.exception("auto issue failed")
+            if remnawave.enabled():
+                # При сбое заказ остаётся paid; повторный вебхук сверит панель с SQLite без повторного продления.
+                try:
+                    await issue_key(bot, uid=uid, plan_id=order["plan_id"], order_id=order_id,
+                                    key_text=None, key_file_id=None, admin_id=0)
+                    await notify_admins(bot, "💰 <b>Оплата получена (RollyPay) — ключ выдан автоматически</b>\n"
+                                            + order_brief(db.get_order(order_id), "авто-оплата"))
+                except Exception as e:  # noqa: BLE001
+                    log.exception("auto issue failed")
+                    await safe_send(bot, uid, texts.t(lang, "paid_wait_key", oid=order_id))
+                    await notify_admins(bot, f"💰 <b>Оплата получена, но автовыдача не удалась</b> ({e}) — проверьте выдачу\n"
+                                              + order_brief(db.get_order(order_id), "авто-оплата"),
+                                        kb.admin_order(db.get_order(order_id)))
+                return True
+
+            # Панель не настроена — ключ выдаст админ, предупреждаем клиента.
             await safe_send(bot, uid, texts.t(lang, "paid_wait_key", oid=order_id))
-            await notify_admins(bot, f"💰 <b>Оплата получена, но автовыдача не удалась</b> ({e}) — выдайте вручную\n"
-                                      + order_brief(order, "авто-оплата"), kb.admin_order(order))
-        return True
-
-    # панель не настроена — ключ выдаст админ, предупреждаем клиента
-    await safe_send(bot, uid, texts.t(lang, "paid_wait_key", oid=order_id))
-    await notify_admins(bot, "💰 <b>Оплата получена (RollyPay)</b>\n" + order_brief(order, "авто-оплата"),
-                        kb.admin_order(order))
-    return True
+            await notify_admins(bot, "💰 <b>Оплата получена (RollyPay)</b>\n" + order_brief(order, "авто-оплата"),
+                                kb.admin_order(order))
+            return True
 
 
 def order_is_test(order_id: int) -> bool:
@@ -106,81 +173,113 @@ def order_is_test(order_id: int) -> bool:
 
 
 async def on_payment_failed(order_id: int, status: str) -> None:
-    """RollyPay: canceled/expired — деньги не получены. Закрываем «висящий» заказ.
-    Поздняя оплата (paid после expired) всё равно пройдёт через on_payment_paid: он такие заказы не отбрасывает."""
-    order = db.get_order(order_id)
-    if not order or order["status"] not in ("new", "awaiting"):
-        return
-    db.set_order_status(order_id, "expired" if status == "expired" else "canceled")
-    log.info("order %s → %s (rollypay)", order_id, status)
+    """RollyPay: canceled/expired — закрываем заказ; сериализация не даст позднему событию затереть paid."""
+    async with _serialize_paid_order(order_id):
+        order = db.get_order(order_id)
+        if not order or order["status"] not in ("new", "awaiting"):
+            return
+        db.set_order_status(order_id, "expired" if status == "expired" else "canceled")
+        log.info("order %s → %s (rollypay)", order_id, status)
 
 
 async def revoke_user(uid: int) -> bool:
-    """Отключить доступ пользователю: удалить из панели Marzban и погасить его подписки.
+    """Отключить доступ пользователю: удалить из панели Remnawave и погасить его подписки.
     True — если ключ в панели был и удалён."""
     revoked = False
-    if marzban.enabled():
-        name = marzban.username_for(uid)
+    if remnawave.enabled():
+        username = remnawave.username_for(uid)
         try:
-            if await marzban.client().get_user(name):
-                await marzban.client().remove_user(name)
+            user = await remnawave.client().get_user(username)
+            if user and user.get("id") is not None:
+                await remnawave.client().remove_user(int(user["id"]))
                 revoked = True
         except Exception as e:  # noqa: BLE001
-            log.warning("revoke %s: %s", name, e)
+            log.warning("revoke %s: %s", username, e)
     db.deactivate_user_subs(uid)
     return revoked
 
 
 async def on_payment_reversed(bot: Bot, order_id: int, payment_id: str | None, status: str) -> None:
-    """RollyPay: refunded/chargeback по оплаченному платежу — деньги вернули клиенту, доступ гасим.
-    Идемпотентно: повторный колбэк по тому же заказу ничего не делает."""
-    order = db.get_order(order_id)
-    if not order or order["status"] in ("refunded", "chargeback"):
-        return
-    db.set_order_status(order_id, status)
-    uid = order["user_id"]
-    what = "чарджбек" if status == "chargeback" else "возврат"
-    sub = db.get_latest_sub(uid)
-    if sub and sub["order_id"] == order_id:
-        revoked = await revoke_user(uid)
-        await safe_send(bot, uid, texts.t(db.get_lang(uid), "sub_revoked", oid=order_id, what=what))
-        tail = ("доступ отключён автоматически" if revoked
-                else f"в панели ключа не было; при необходимости /revoke {uid}")
-    else:
-        tail = f"подписка привязана к другому заказу — проверьте вручную (/revoke {uid})"
-    await notify_admins(bot, f"🚫 <b>Возврат средств по заказу #{order_id}</b> ({what}, RollyPay)\n"
-                            + order_brief(order, status) + "\n" + tail)
+    """RollyPay: refunded/chargeback — сериализуем с выдачей, меняем статус и гасим доступ."""
+    async with _serialize_paid_order(order_id):
+        order = db.get_order(order_id)
+        if not order or order["status"] in ("refunded", "chargeback"):
+            return
+        uid = int(order["user_id"])
+        async with _serialize_paid_user(uid):
+            order = db.get_order(order_id)
+            if not order or order["status"] in ("refunded", "chargeback"):
+                return
+            db.set_order_status(order_id, status)
+            what = "чарджбек" if status == "chargeback" else "возврат"
+            sub = db.get_latest_sub(uid)
+            if sub and sub["order_id"] == order_id:
+                revoked = await revoke_user(uid)
+                await safe_send(bot, uid, texts.t(db.get_lang(uid), "sub_revoked", oid=order_id, what=what))
+                tail = ("доступ отключён автоматически" if revoked
+                        else f"в панели ключа не было; при необходимости /revoke {uid}")
+            else:
+                tail = f"подписка привязана к другому заказу — проверьте вручную (/revoke {uid})"
+            await notify_admins(bot, f"🚫 <b>Возврат средств по заказу #{order_id}</b> ({what}, RollyPay)\n"
+                                    + order_brief(order, status) + "\n" + tail)
 
 
-async def grant_device(bot: Bot, uid: int, order_id: int, admin_id: int) -> None:
-    devices = db.add_devices(uid, 1, DEVICES_MAX)
-    if order_id:
-        db.set_order_status(order_id, "issued", admin_id)
+async def grant_device(bot: Bot, uid: int, order_id: int | None, admin_id: int) -> bool:
+    """Начислить дополнительное устройство один раз и синхронизировать hwidDeviceLimit."""
+    devices = (db.add_devices_once(uid, order_id, 1, DEVICES_MAX) if order_id
+               else db.add_devices(uid, 1, DEVICES_MAX))
     lang = db.get_lang(uid)
     if devices is None:
+        if order_id:
+            db.set_order_status(order_id, "issued", admin_id)
         await safe_send(bot, uid, texts.t(lang, "no_sub_for_devices"))
-        return
+        return False
+
+    panel_sync_failed = False
+    if remnawave.enabled():
+        current_sub = db.get_active_sub(uid)
+        if current_sub:
+            previous_key = current_sub["key_text"]
+            try:
+                current_sub = await _panel_provision(uid, current_sub)
+                if current_sub and current_sub["key_text"] and current_sub["key_text"] != previous_key:
+                    await deliver_key(bot, uid, lang, current_sub)
+            except Exception as e:  # noqa: BLE001
+                panel_sync_failed = True
+                log.exception("device grant sync/delivery failed for %s", uid)
+                await notify_admins(bot, f"⚠️ Не удалось синхронизировать Remnawave hwidDeviceLimit={devices} "
+                                        f"или отправить обновлённую ссылку для клиента <code>{uid}</code>: {e}")
+
     from texts import devices_word
-    await safe_send(bot, uid, texts.t(lang, "device_added", devices=devices, dw=devices_word(lang, devices)),
-                    reply_markup=kb.main_inline(lang, uid))
+    if panel_sync_failed:
+        text = texts.t(lang, "device_sync_failed")
+    else:
+        if order_id:
+            db.set_order_status(order_id, "issued", admin_id)
+        text = texts.t(lang, "device_added", devices=devices, dw=devices_word(lang, devices))
+    await safe_send(bot, uid, text, reply_markup=kb.main_inline(lang, uid))
+    return not panel_sync_failed
 
 
 async def refresh_key(uid: int) -> None:
-    """Сверяет сохранённую ссылку подписки с панелью: после переезда/пересоздания пользователя
-    в панели старая ссылка даёт 404 — заменяем на актуальную (UUID при этом не меняется)."""
-    if not marzban.enabled():
+    """Обновить subscriptionUrl; при первом обращении перенести активного клиента со старой панели."""
+    if not remnawave.enabled():
         return
     sub = db.get_active_sub(uid)
-    if not sub or not sub["key_text"] or sub["key_file_id"]:
+    if not sub or sub["key_file_id"]:
         return
+    username = remnawave.username_for(uid)
     try:
-        muser = await marzban.client().get_user(marzban.username_for(uid))
+        muser = await remnawave.client().get_user(username)
+        if muser is None:
+            # Лениво переносим активную подписку: старый key_text в HF остаётся до тех пор,
+            # пока клиент не откроет «Мой ключ» или не продлит тариф.
+            await _panel_provision(uid, sub)
+            return
     except Exception as e:  # noqa: BLE001
         log.warning("refresh_key %s: %s", uid, e)
         return
-    if not muser:
-        return
-    url = muser.get("subscription_url") or ""
+    url = muser.get("subscriptionUrl") or ""
     if url and url != sub["key_text"]:
         db.set_sub_key(uid, url)
         log.info("refresh_key %s: ссылка подписки обновлена", uid)
@@ -202,7 +301,7 @@ async def deliver_key(bot: Bot, uid: int, lang: str, sub) -> None:
         if sub["key_text"]:
             text += f"\n<code>{escape(sub['key_text'])}</code>\n\n" + texts.t(lang, "key_connect_hint")
         hy2 = db.row_get(sub, "hy2_text")
-        if hy2:   # Premium: Hysteria2 в Нидерландах (в подписку Marzban не входит)
+        if hy2:   # Premium: Hysteria2 в Нидерландах (в подписку Remnawave не входит)
             text += "\n\n" + texts.t(lang, "key_hy2", link=escape(hy2))
         hy2_de = db.row_get(sub, "hy2_text_de")
         if hy2_de:
@@ -234,27 +333,47 @@ async def issue_key(bot: Bot, *, uid: int, plan_id: str, order_id: int | None,
         plan = PLANS[0]
         log.warning("issue_key: неизвестный план %r, выдан %s", plan_id, plan.id)
     lang = db.get_lang(uid)
-    # устройств — сколько положено уровню тарифа; докупленные ранее сохраняются при продлении/смене уровня
-    new_dev = plan_devices(plan.id)
     cur = db.get_active_sub(uid)
+    order = db.get_order(order_id) if order_id else None
+    order_was_issued = bool(order and order["status"] == "issued")
+
+    # Промокод и число устройств фиксируются одновременно с применением заказа; kv-маркер
+    # не даёт повторному вебхуку продлить даже после следующей покупки, изменившей subs.order_id.
+    promo_code, promo_days = _order_promo(uid, order_id)
+    new_dev = plan_devices(plan.id)
     if cur:
         addons = max(0, cur["devices"] - plan_devices(cur["plan_id"]))
         new_dev = min(DEVICES_MAX, new_dev + addons)
-    # промокод из заказа: бонусные дни прибавляем к сроку сразу (цена заказа не меняется)
-    promo_code, promo_days = _order_promo(uid, order_id)
-    sub = db.create_or_extend_sub(uid, plan.id, plan.days + promo_days, new_dev, order_id, key_text, key_file_id)
+    if order_id:
+        sub, already_applied = db.create_or_extend_sub_once(
+            uid, plan.id, plan.days + promo_days, new_dev, order_id, key_text, key_file_id
+        )
+    else:
+        already_applied = False
+        sub = db.create_or_extend_sub(uid, plan.id, plan.days + promo_days, new_dev,
+                                      None, key_text, key_file_id)
+    if sub is None:
+        raise RuntimeError(f"Не удалось найти подписку после применения заказа #{order_id}")
+    if promo_code:
+        db.promo_use(promo_code, uid, order_id)
+    if remnawave.enabled() and not key_file_id and not key_text:
+        extend_days = 0 if already_applied else plan.days + promo_days
+        sub = await _panel_provision(uid, sub, extend_days=extend_days)
+    await deliver_key(bot, uid, lang, sub)
     if order_id:
         db.set_order_status(order_id, "issued", admin_id)
     if promo_code:
-        db.promo_use(promo_code, uid, order_id)
-    if marzban.enabled() and not key_file_id and not key_text:
-        sub = await _panel_provision(uid, sub)
-    await deliver_key(bot, uid, lang, sub)
-    if promo_code:
         await safe_send(bot, uid, texts.t(lang, "promo_applied", code=promo_code, days=promo_days,
                                          dd=texts.days_word(lang, promo_days)))
-    # меню уже прикреплено к карточке ключа (deliver_key) — отдельного сообщения не нужно
-    await _referral_bonus(bot, uid, order_id, plan.id)
+    # Меню уже прикреплено к карточке ключа (deliver_key) — отдельного сообщения не нужно.
+    # Статус issued ставим до бонуса, чтобы повторный webhook не начислил реферальные дни второй раз.
+    if not order_was_issued:
+        try:
+            await _referral_bonus(bot, uid, order_id, plan.id)
+        except Exception:  # noqa: BLE001
+            log.exception("referral bonus failed after issuing order %s", order_id)
+            await notify_admins(bot, f"⚠️ Ключ по заказу #{order_id} выдан, но начисление реферального бонуса "
+                                    "завершилось ошибкой. Проверьте вручную.")
 
 
 def hysteria2_link(username: str, muser: dict, *, host: str | None = None,
@@ -266,7 +385,8 @@ def hysteria2_link(username: str, muser: dict, *, host: str | None = None,
     sni = config.HYSTERIA2_SNI if sni is None else sni
     if not host or not muser:
         return None
-    uuid = (((muser.get("proxies") or {}).get("vless") or {}).get("id")) or ""
+    # Remnawave v3 отдаёт UUID VLESS в поле vlessUuid; fallback оставлен для старых тестовых ответов.
+    uuid = muser.get("vlessUuid") or (((muser.get("proxies") or {}).get("vless") or {}).get("id")) or ""
     if not uuid:
         return None
     sni_query = f"?sni={sni}" if sni else ""
@@ -275,7 +395,7 @@ def hysteria2_link(username: str, muser: dict, *, host: str | None = None,
 
 async def _sync_hy2(uid: int, sub, muser: dict, limit_gb: int):
     """Premium (безлимит) получает ссылки Hysteria2 для NL и DE; Basic — ни одной."""
-    username = marzban.username_for(uid)
+    username = remnawave.username_for(uid)
     premium = not limit_gb  # мост на каждом узле пускает только data_limit=0
     want_nl = hysteria2_link(username, muser) if premium else None
     want_de = hysteria2_link(username, muser, host=config.HYSTERIA2_DE_HOST,
@@ -289,38 +409,77 @@ async def _sync_hy2(uid: int, sub, muser: dict, limit_gb: int):
     return sub
 
 
-async def _panel_provision(uid: int, sub):
-    """Создаёт пользователя VPN в Marzban (или продлевает срок) и сохраняет ссылку подписки как ключ."""
-    m = marzban.client()
-    username = marzban.username_for(uid)
-    expire_ts = int(db.parse(sub["expires_at"]).timestamp())
+async def _panel_provision(uid: int, sub, extend_days: int = 0):
+    """Создать/обновить пользователя Remnawave и сохранить subscriptionUrl в рабочей БД."""
+    m = remnawave.client()
+    username = remnawave.username_for(uid)
+    expire_at = remnawave.as_utc_iso(sub["expires_at"])
     limit_gb = plan_data_limit_gb(sub["plan_id"])
     limit_bytes = limit_gb * GB
-    reset = "no_reset"   # лимит общий на весь срок, счётчик обнуляем при каждой выдаче/продлении
+    # Сохраняем докупленные устройства: базовые значения — 1 для Basic и 3 для Premium.
+    device_limit = max(1, int(sub["devices"] or plan_devices(sub["plan_id"])))
     muser = await m.get_user(username)
+
     if muser is None:
-        days = max(1, screens.days_left(sub["expires_at"]))
-        muser = await m.create_user(username, days, note=f"tg:{uid}",
-                                    data_limit_bytes=limit_bytes, reset_strategy=reset)
-        url = muser.get("subscription_url") or ""
+        muser = await m.create_user(
+            username=username,
+            expire_at=expire_at,
+            traffic_limit_bytes=limit_bytes,
+            hwid_device_limit=device_limit,
+            telegram_id=uid,
+            description=f"tg:{uid}",
+        )
+        url = muser.get("subscriptionUrl") or ""
         if not url:
-            raise RuntimeError("панель не вернула ссылку подписки")
+            raise RuntimeError("Remnawave не вернула subscriptionUrl")
         db.set_sub_key(uid, url)
-        sub = db.get_active_sub(uid)
-    elif not sub["key_text"]:
-        db.set_sub_key(uid, muser.get("subscription_url") or "")
-        sub = db.get_active_sub(uid)
-    if int(muser.get("data_limit") or 0) != limit_bytes or muser.get("data_limit_reset_strategy") != reset:
-        # тариф изменился (Базовая ↔ Premium) — переносим лимит в панель и снимаем блокировку
-        await m.set_limits(username, limit_bytes, reset, activate=(muser.get("status") == "limited"))
-    if limit_gb:
-        # оплачен новый срок — обнуляем израсходованный трафик, иначе лимит «съест» прошлый период
-        try:
-            await m.reset_usage(username)
-        except Exception as e:  # noqa: BLE001
-            log.warning("reset_usage %s: %s", username, e)
-    await m.set_expire(username, expire_ts)   # срок в панели = сроку подписки в боте (с учётом продлений)
-    return await _sync_hy2(uid, sub, muser, limit_gb)   # Premium → ссылка Hysteria2, Basic → убрать
+        sub = db.get_active_sub(uid) or sub
+    else:
+        user_id = muser.get("id")
+        if user_id is None:
+            raise RuntimeError(f"Remnawave не вернула числовой id для {username}")
+        user_id = int(user_id)
+
+        # Оплаченный срок продлеваем штатным v3 action; ниже сверяем дату с SQLite,
+        # чтобы учесть промокоды, реферальные дни и секунды округления.
+        if extend_days > 0:
+            await m.extend_user(user_id, extend_days)
+
+        fields = {
+            "expireAt": expire_at,
+            "trafficLimitBytes": limit_bytes,
+            "trafficLimitStrategy": "NO_RESET",
+            "hwidDeviceLimit": device_limit,
+        }
+        if muser.get("telegramId") is None:
+            fields["telegramId"] = int(uid)
+        if extend_days > 0 or muser.get("status") == "EXPIRED":
+            # Оплаченная подписка должна снова работать; EXPIRED при активной SQLite-подписке — миграция даты.
+            fields["status"] = "ACTIVE"
+        current_squads = muser.get("activeInternalSquads") or []
+        squad_ids = [s.get("uuid") if isinstance(s, dict) else s for s in current_squads]
+        if remnawave.REMNAWAVE_SQUAD_UUID not in squad_ids:
+            fields["activeInternalSquads"] = [*filter(None, squad_ids), remnawave.REMNAWAVE_SQUAD_UUID]
+
+        updated = await m.update_user(user_id, fields)
+        if isinstance(updated, dict) and updated:
+            muser = updated
+
+        if limit_bytes > 0 and extend_days > 0:
+            # Basic: новый оплаченный срок получает полный лимит трафика заново.
+            try:
+                await m.reset_traffic(user_id)
+            except Exception as e:  # noqa: BLE001
+                log.warning("reset_traffic %s: %s", username, e)
+
+        url = muser.get("subscriptionUrl") or ""
+        if not url:
+            raise RuntimeError("Remnawave не вернула subscriptionUrl")
+        if url != sub["key_text"]:
+            db.set_sub_key(uid, url)
+            sub = db.get_active_sub(uid) or sub
+
+    return await _sync_hy2(uid, sub, muser, limit_gb)  # Premium → дополнительные Hysteria2-ссылки, Basic → убрать
 
 
 async def _referral_bonus(bot: Bot, uid: int, order_id: int | None, plan_id: str) -> None:
@@ -339,7 +498,7 @@ async def _referral_bonus(bot: Bot, uid: int, order_id: int | None, plan_id: str
         db.kv_set(f"ref_invitee:{uid}", db.iso(db.utcnow()))
         sub = db.get_active_sub(uid)
         try:
-            await marzban.sync_expire(uid, sub["expires_at"])
+            await remnawave.sync_expire(uid, sub["expires_at"])
         except Exception as e:  # noqa: BLE001
             log.warning("invitee sync_expire: %s", e)
         await safe_send(bot, uid, texts.t(lang, "ref_invitee_bonus", days=REFERRAL_INVITEE_BONUS_DAYS,
@@ -352,7 +511,7 @@ async def _referral_bonus(bot: Bot, uid: int, order_id: int | None, plan_id: str
         db.add_days(u["ref_by"], REFERRAL_BONUS_DAYS)
         ref_sub = db.get_active_sub(u["ref_by"])
         try:
-            await marzban.sync_expire(u["ref_by"], ref_sub["expires_at"])
+            await remnawave.sync_expire(u["ref_by"], ref_sub["expires_at"])
         except Exception as e:  # noqa: BLE001
             log.warning("referral sync_expire: %s", e)
         lang = db.get_lang(u["ref_by"])
@@ -372,21 +531,22 @@ def schedule(coro) -> None:
 
 
 async def wipe_all_keys(order_statuses: tuple = ("issued", "rejected")) -> dict:
-    """Сбросить все выданные ключи (тестовые): удалить пользователей в панели Marzban для каждой подписки,
+    """Сбросить все выданные ключи (тестовые): удалить пользователей в панели Remnawave для каждой подписки,
     затем удалить подписки и закрытые заказы в базе. Пользователи бота остаются."""
     removed_panel = 0
     errors = 0
-    if marzban.enabled():
+    if remnawave.enabled():
         import db as _db
         for row in _db.all_subs_users():
-            name = marzban.username_for(row["user_id"])
+            username = remnawave.username_for(row["user_id"])
             try:
-                if await marzban.client().get_user(name):
-                    await marzban.client().remove_user(name)
+                user = await remnawave.client().get_user(username)
+                if user and user.get("id") is not None:
+                    await remnawave.client().remove_user(int(user["id"]))
                     removed_panel += 1
             except Exception as e:  # noqa: BLE001
                 errors += 1
-                log.warning("wipe: панель, %s: %s", name, e)
+                log.warning("wipe: панель, %s: %s", username, e)
     res = db.wipe_subs_and_orders(order_statuses)
     res.update({"panel_users_removed": removed_panel, "panel_errors": errors})
     log.warning("WIPE: удалено подписок %s, заказов %s, пользователей панели %s", res["subs"], res["orders"], removed_panel)

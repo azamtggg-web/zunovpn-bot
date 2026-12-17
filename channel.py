@@ -378,7 +378,7 @@ def status_text(st: dict) -> str:
 
 
 async def collect_status() -> str:
-    """Снимок метрик с панели Marzban + счётчики доступности → текст поста ('' — сервер недоступен)."""
+    """Снимок метрик Remnawave + счётчики доступности → текст поста ('' — сервер недоступен)."""
     try:
         v = await dashboard._vpn(full=False)
     except Exception as e:  # noqa: BLE001

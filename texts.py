@@ -119,18 +119,20 @@ T = {
     "plan_view": {
         "ru": ("{badge}<b>{title}</b>\n\n⏳ Срок: <b>{days} {dd}</b>\n📱 Устройств: <b>{devices}</b> включено, можно докупить\n"
                "♾ Трафик: {traffic}{save}\n💰 Стоимость: <b>{price}</b>\n\n"
-               "Нажмите «Оплатить» — откроется страница оплаты (СБП или карта). После оплаты ключ придет сюда автоматически."),
+               "Нажмите «Оплатить» — откроется страница Rolly Pay. Доступны СБП, криптовалюта, Crypto Bot и xRocket. "
+               "После оплаты ключ придет сюда автоматически."),
         "en": ("{badge}<b>{title}</b>\n\n⏳ Period: <b>{days} {dd}</b>\n📱 Devices: <b>{devices}</b> included, more can be added\n"
                "♾ Traffic: {traffic}{save}\n💰 Price: <b>{price}</b>\n\n"
-               "Tap “Pay” to open the payment page (card or bank transfer). Your key will arrive here automatically."),
+               "Tap “Pay” to open the Rolly Pay page. Available methods: SBP, cryptocurrency, Crypto Bot, and xRocket. "
+               "Your key will arrive here automatically."),
     },
     "plan_save": {"ru": "\n💰 Экономия {note}", "en": "\n💰 Save {note}"},
     "pay_url_screen": {
         "ru": ("🧾 <b>Заказ #{oid}</b>\n📦 {title} · <b>{price}</b>\n\nНажмите кнопку ниже, чтобы открыть страницу оплаты.\n"
-               "💳 Оплата картой или через СБП — безопасно, без передачи данных карты боту.\n\n"
+               "💳 Доступны СБП, криптовалюта, Crypto Bot и xRocket. Оплата проходит на защищённой странице Rolly Pay.\n\n"
                "<i>После оплаты нажмите «Проверить оплату», если ключ не пришел в течение минуты.</i>"),
         "en": ("🧾 <b>Order #{oid}</b>\n📦 {title} · <b>{price}</b>\n\nTap the button below to open the payment page.\n"
-               "💳 Pay by card or bank transfer — securely, the bot never sees your card data.\n\n"
+               "💳 Available methods: SBP, cryptocurrency, Crypto Bot, and xRocket. Payment is processed securely on Rolly Pay.\n\n"
                "<i>If the key hasn’t arrived within a minute, tap “Check payment”.</i>"),
     },
     "manual_pay_screen": {
@@ -211,6 +213,10 @@ T = {
     "device_added": {
         "ru": "📱 <b>+1 устройство подключено!</b>\n\nТеперь ваш ключ работает на <b>{devices}</b> {dw} одновременно.\n⭐ {BRAND}",
         "en": "📱 <b>+1 device added!</b>\n\nYour key now works on <b>{devices}</b> {dw} at the same time.\n⭐ {BRAND}",
+    },
+    "device_sync_failed": {
+        "ru": "✅ Оплата за дополнительное устройство получена. Обновление доступа задержалось — поддержка уже уведомлена.",
+        "en": "✅ Payment for the extra device was received. The access update is delayed — support has been notified.",
     },
     "no_sub_for_devices": {
         "ru": "⛔ У вас нет активной подписки — сначала оформите тариф, потом можно докупить устройства.",

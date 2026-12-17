@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Живая панель владельца: статистика бота (рабочая БД) и VPN-сервера (Marzban /api/system).
+"""Живая панель владельца: статистика бота (рабочая БД) и VPN-панели Remnawave API v3.
 Маршруты: GET /dashboard, POST /dashboard/login, POST /dashboard/logout,
           GET /dashboard/data[?tab=&q=&days=], GET /dashboard/export?type=
 Защита: пароль DASHBOARD_PASSWORD + подписанная HMAC сессия в HttpOnly-cookie; перебор блокируется по IP.
@@ -15,12 +15,11 @@ from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-import aiohttp
 from aiohttp import web
 
 import db
-import marzban
-from config import (ADMIN_API_SECRET, BRAND, DASHBOARD_PASSWORD, DISPLAY_TZ, MARZBAN_URL,
+import remnawave
+from config import (ADMIN_API_SECRET, BRAND, DASHBOARD_PASSWORD, DISPLAY_TZ, REMNAWAVE_URL,
                     PLAN_BY_ID, PLANS, TIERS)
 
 COOKIE = "zuno_dash"
@@ -33,11 +32,8 @@ _tz = ZoneInfo(DISPLAY_TZ)
 # ── кольцевой буфер метрик сервера (1 точка/мин, ~24 ч) ──────────────────────
 _HIST = 1440
 hist_ts: deque = deque(maxlen=_HIST)
-hist_cpu: deque = deque(maxlen=_HIST)
 hist_mem: deque = deque(maxlen=_HIST)
 hist_online: deque = deque(maxlen=_HIST)
-hist_rx: deque = deque(maxlen=_HIST)
-hist_tx: deque = deque(maxlen=_HIST)
 _server_ok: bool | None = None     # последнее известное состояние VPN-сервера
 
 
@@ -112,14 +108,14 @@ def _plan_name(pid: str, short: bool = False) -> str:
 
 async def _latency() -> tuple[bool, int | None]:
     from urllib.parse import urlparse
-    if not MARZBAN_URL:
+    if not REMNAWAVE_URL:
         return False, None
-    u = urlparse(MARZBAN_URL)
+    u = urlparse(REMNAWAVE_URL)
     host, port = u.hostname, u.port or (443 if u.scheme == "https" else 80)
     t0 = time.monotonic()
     try:
-        _, w = await asyncio.wait_for(asyncio.open_connection(host, port), timeout=6)
-        w.close()
+        _, writer = await asyncio.wait_for(asyncio.open_connection(host, port), timeout=6)
+        writer.close()
         return True, int((time.monotonic() - t0) * 1000)
     except Exception:
         return False, None
@@ -127,64 +123,81 @@ async def _latency() -> tuple[bool, int | None]:
 
 # ── VPN: снимок панели ───────────────────────────────────────────────────────
 async def _vpn(full: bool = True) -> dict:
-    out: dict = {"ok": False, "users": [], "history": []}
-    out["ok"], out["latency_ms"] = await _latency()
+    out: dict = {"ok": False, "users": [], "history": [], "rx": None, "tx": None,
+                 "rx_speed": None, "tx_speed": None, "cpu": None}
+    reachable, latency_ms = await _latency()
+    out["latency_ms"] = latency_ms
     if hist_ts:
         out["history"] = [{
             "ts": datetime.fromtimestamp(t, _tz).strftime("%H:%M"),
-            "cpu": c, "mem": m, "online": o, "rx": rx, "tx": tx,
-        } for t, c, m, o, rx, tx in zip(hist_ts, hist_cpu, hist_mem, hist_online, hist_rx, hist_tx)][-120:]
-    if not out["ok"] or not marzban.enabled():
+            "mem": m, "online": o,
+        } for t, m, o in zip(hist_ts, hist_mem, hist_online)][-120:]
+    if not reachable or not remnawave.enabled():
         return out
     try:
-        m = marzban.client()
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=12)) as s:
-            tok = await m._get_token(s)
-            h = {"Authorization": f"Bearer {tok}"}
-            r = await s.get(m.base + "/api/system", headers=h, ssl=False)
-            if r.status == 200:
-                j = await r.json()
-                out.update(
-                    version=j.get("version"), cpu=j.get("cpu_usage"), cores=j.get("cpu_cores"),
-                    mem_used=j.get("mem_used", 0), mem_total=j.get("mem_total", 0),
-                    mem_pct=_pct(j.get("mem_used", 0), j.get("mem_total", 0)),
-                    total=j.get("total_user", 0), online=j.get("online_users", 0),
-                    active=j.get("users_active", 0), limited=j.get("users_limited", 0),
-                    expired=j.get("users_expired", 0), disabled=j.get("users_disabled", 0),
-                    on_hold=j.get("users_on_hold", 0),
-                    rx=j.get("incoming_bandwidth", 0), tx=j.get("outgoing_bandwidth", 0),
-                    rx_speed=j.get("incoming_bandwidth_speed", 0),
-                    tx_speed=j.get("outgoing_bandwidth_speed", 0),
-                )
-            if full:
-                r2 = await s.get(m.base + "/api/users", headers=h, ssl=False)
-                if r2.status == 200:
-                    us = (await r2.json()).get("users") or []
-                    us.sort(key=lambda u: (u.get("used_traffic") or 0), reverse=True)
-                    out["users"] = [{
-                        "name": u.get("username"), "status": u.get("status"),
-                        "used": u.get("used_traffic") or 0, "limit": u.get("data_limit") or 0,
-                        "online": bool(u.get("online_at")), "expire": u.get("expire"),
-                    } for u in us]
+        panel = remnawave.client()
+        stats = await panel.system_stats()
+        if not isinstance(stats, dict):
+            raise RuntimeError("Remnawave /api/system/stats вернул неожиданный ответ")
+        try:
+            metadata = await panel.metadata()
+        except Exception:
+            metadata = {}
+
+        cpu = stats.get("cpu") or {}
+        memory = stats.get("memory") or {}
+        users_stats = stats.get("users") or {}
+        status_counts = users_stats.get("statusCounts") or {}
+        online_stats = stats.get("onlineStats") or {}
+        node_stats = stats.get("nodes") or {}
+        total = int(users_stats.get("totalUsers") or 0)
+        online = online_stats.get("onlineNow")
+        if online is None:
+            online = node_stats.get("totalOnline") or 0
+        mem_used = int(memory.get("used") or 0)
+        mem_total = int(memory.get("total") or 0)
+        out.update(
+            ok=True,
+            version=metadata.get("version") if isinstance(metadata, dict) else None,
+            cores=cpu.get("cores"),
+            mem_used=mem_used,
+            mem_total=mem_total,
+            mem_pct=_pct(mem_used, mem_total),
+            total=total,
+            online=int(online or 0),
+            active=int(status_counts.get("ACTIVE") or status_counts.get("active") or 0),
+            limited=int(status_counts.get("LIMITED") or status_counts.get("limited") or 0),
+            expired=int(status_counts.get("EXPIRED") or status_counts.get("expired") or 0),
+            disabled=int(status_counts.get("DISABLED") or status_counts.get("disabled") or 0),
+            on_hold=0,
+        )
+        if full:
+            us = await panel.all_users()
+            us.sort(key=lambda u: int(((u.get("userTraffic") or {}).get("usedTrafficBytes")) or 0), reverse=True)
+            out["users"] = [{
+                "name": u.get("username"), "status": u.get("status"),
+                "used": int(((u.get("userTraffic") or {}).get("usedTrafficBytes")) or 0),
+                "limit": int(u.get("trafficLimitBytes") or 0),
+                "online": bool(((u.get("userTraffic") or {}).get("onlineAt"))),
+                "expire": u.get("expireAt"),
+            } for u in us]
     except Exception as e:
+        out["ok"] = False
         out["error"] = str(e)[:140]
     return out
 
 
 async def sampler_loop(interval: int = 60) -> None:
-    """Фоновый сбор метрик сервера: CPU, память, онлайн, скорость — для графика истории."""
+    """Фоновый сбор доступных метрик Remnawave: память и онлайн."""
     while True:
         try:
             global _server_ok
             v = await _vpn(full=False)
             _server_ok = bool(v.get("ok"))
-            if v.get("ok") and v.get("cpu") is not None:
+            if v.get("ok"):
                 hist_ts.append(int(time.time()))
-                hist_cpu.append(round(float(v.get("cpu") or 0), 1))
                 hist_mem.append(round(float(v.get("mem_pct") or 0), 1))
                 hist_online.append(int(v.get("online") or 0))
-                hist_rx.append(int(v.get("rx_speed") or 0))
-                hist_tx.append(int(v.get("tx_speed") or 0))
         except Exception:
             pass
         await asyncio.sleep(interval)
@@ -564,8 +577,8 @@ HTML = _page("""
   <div class=two style=margin-bottom:14px>
     <div class=sect><h2>Сервер</h2><div id=vpn2>загрузка…</div></div>
     <div class=sect><h2>Нагрузка · последние 2 часа</h2><svg id=chart viewBox='0 0 600 150' preserveAspectRatio=none></svg>
-      <div class=legend><span><i style=background:#4c8dff></i>CPU %</span>
-      <span><i style=background:#3fb950></i>Память %</span><span><i style=background:#d29922></i>Онлайн</span></div>
+      <div class=legend><span><i style=background:#3fb950></i>Память %</span>
+      <span><i style=background:#d29922></i>Онлайн</span></div>
       <div class=muted style=margin-top:6px id=hist_info></div></div>
   </div>
   <div class=sect><h2>Пользователи панели</h2><div class=wrap><table id=tbl_vpn><thead><tr>
@@ -664,11 +677,11 @@ function render(d){
     ' не отвечает</span></div>';}
     else{$('vpn').innerHTML=
       `<div class=row><span>Состояние</span><span class=r>${pill('active')} ${v.latency_ms} мс</span></div>`+
-      `<div class=row><span>Marzban</span><span class=r>v${esc(v.version||'?')} · ядер ${v.cores||1}</span></div>`+
-      meter('CPU',(v.cpu!=null?+v.cpu.toFixed(1):0)+' %',v.cpu||0,v.cpu>80?'r':(v.cpu>50?'y':'g'))+
+      `<div class=row><span>Remnawave</span><span class=r>v${esc(v.version||'?')} · ядер ${v.cores||'—'}</span></div>`+
+      meter('CPU','н/д',0,'')+
       meter('Память',hum(v.mem_used)+' / '+hum(v.mem_total),v.mem_pct||0,(v.mem_pct||0)>80?'r':'g')+
-      `<div class=row><span>Трафик</span><span class=r>↓ ${hum(v.rx)} · ↑ ${hum(v.tx)}</span></div>`+
-      `<div class=row><span>Скорость</span><span class=r>↓ ${hum(v.rx_speed)}/с · ↑ ${hum(v.tx_speed)}/с</span></div>`+
+      `<div class=row><span>Трафик</span><span class=r>↓ ${v.rx!=null?hum(v.rx):'—'} · ↑ ${v.tx!=null?hum(v.tx):'—'}</span></div>`+
+      `<div class=row><span>Скорость</span><span class=r>↓ ${v.rx_speed!=null?hum(v.rx_speed)+'/с':'—'} · ↑ ${v.tx_speed!=null?hum(v.tx_speed)+'/с':'—'}</span></div>`+
       `<div class=row><span>Лимит / истекли</span><span class=r>${v.limited||0} / ${v.expired||0}</span></div>`;}
 
     const o=b.orders||{},ks=Object.keys(o);
@@ -731,15 +744,15 @@ function render(d){
   if(curTab==='vpn'){
     $('vpn2').innerHTML=!v.ok?'<div class=row><span>Состояние</span><span class=r>'+pill('disabled')+
     ' сервер не отвечает</span></div>'
-    :meter('CPU',(v.cpu!=null?+v.cpu.toFixed(1):0)+' %',v.cpu||0,v.cpu>80?'r':(v.cpu>50?'y':'g'))+
+    :meter('CPU','н/д',0,'')+
     meter('Память',hum(v.mem_used)+' / '+hum(v.mem_total),v.mem_pct||0,(v.mem_pct||0)>80?'r':'g')+
-    `<div class=row><span>Marzban</span><span class=r>v${esc(v.version||'?')} · ядер ${v.cores||1} · ${v.latency_ms} мс</span></div>`+
+    `<div class=row><span>Remnawave</span><span class=r>v${esc(v.version||'?')} · ядер ${v.cores||'—'} · ${v.latency_ms} мс</span></div>`+
     `<div class=row><span>Всего / онлайн</span><span class=r>${v.total||0} / ${v.online||0}</span></div>`+
     `<div class=row><span>Активных / лимит / истекли</span><span class=r>${v.active||0} / ${v.limited||0} / ${v.expired||0}</span></div>`+
     `<div class=row><span>Выкл / пауза</span><span class=r>${v.disabled||0} / ${v.on_hold||0}</span></div>`+
-    `<div class=row><span>Трафик всего</span><span class=r>↓ ${hum(v.rx)} · ↑ ${hum(v.tx)}</span></div>`+
-    `<div class=row><span>Скорость сейчас</span><span class=r>↓ ${hum(v.rx_speed)}/с · ↑ ${hum(v.tx_speed)}/с</span></div>`;
-    line($('chart'),v.history||[],['cpu','mem','online'],['#4c8dff','#3fb950','#d29922']);
+    `<div class=row><span>Трафик всего</span><span class=r>↓ ${v.rx!=null?hum(v.rx):'—'} · ↑ ${v.tx!=null?hum(v.tx):'—'}</span></div>`+
+    `<div class=row><span>Скорость сейчас</span><span class=r>↓ ${v.rx_speed!=null?hum(v.rx_speed)+'/с':'—'} · ↑ ${v.tx_speed!=null?hum(v.tx_speed)+'/с':'—'}</span></div>`;
+    line($('chart'),v.history||[],['mem','online'],['#3fb950','#d29922']);
     const h=v.history||[];
     $('hist_info').textContent=h.length
     ?`${h.length} точек · ${h[0].ts} — ${h[h.length-1].ts} · сбор раз в минуту`

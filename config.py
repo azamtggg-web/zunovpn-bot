@@ -92,11 +92,10 @@ ROLLY_SUCCESS_URL = _env("ROLLY_SUCCESS_URL") or (f"https://t.me/{BOT_USERNAME}"
 
 # Веб-сервер для приёма вебхуков RollyPay (нужен публичный HTTPS — см. README)
 WEBHOOK_HOST = _env("WEBHOOK_HOST", "0.0.0.0")
-# ── панель VPN Marzban (автовыдача ключей) ──
-MARZBAN_URL = _env("MARZBAN_URL")                 # например https://panel.example.com:8443
-MARZBAN_ADMIN = _env("MARZBAN_ADMIN", "zuno")     # логин администратора панели
-MARZBAN_PASS = _env("MARZBAN_PASS")               # его пароль
-MARZBAN_INBOUND = _env("MARZBAN_INBOUND", "VLESS Reality")   # тег входящего подключения в xray-конфиге
+# ── Remnawave API v3 (автовыдача ключей) ──
+REMNAWAVE_URL = _env("REMNAWAVE_URL", "https://panel.dhost.cfd").rstrip("/")
+REMNAWAVE_API_TOKEN = _env("REMNAWAVE_API_TOKEN")
+REMNAWAVE_SQUAD_UUID = _env("REMNAWAVE_SQUAD_UUID")  # UUID внутреннего сквада Default-Squad
 # Hysteria2 (UDP) — запасные Premium-каналы в нескольких локациях.
 HYSTERIA2_HOST = _env("HYSTERIA2_HOST", "")                   # Нидерланды
 HYSTERIA2_PORT = _env("HYSTERIA2_PORT", "443")
@@ -149,7 +148,7 @@ class Tier:
     id: str
     emoji: str
     data_limit_gb: int
-    reset_strategy: str     # day | no_reset (значения Marzban)
+    reset_strategy: str     # day | no_reset (значения панели)
     devices: int = 3        # сколько устройств входит в этот уровень
 
 
@@ -166,7 +165,7 @@ PLAN_TITLE_EN = {"b30": "Basic · 30 days", "b60": "Basic · 60 days", "b90": "B
                  "p30": "Premium · 30 days", "p60": "Premium · 60 days", "p90": "Premium · 90 days"}
 PLAN_BY_ID = {p.id: p for p in PLANS}
 
-# ── Уровни подписки: лимит трафика и число устройств (реально выставляются в панели Marzban) ──
+# ── Уровни подписки: лимит трафика и число устройств (реально выставляются в панели) ──
 TIERS = {
     "basic": Tier("basic", "⚡", 0, "no_reset", devices=1),     # лимит задаётся per-план (20 ГБ/мес) · 1 устройство
     "premium": Tier("premium", "⭐", 0, "no_reset", devices=3),  # без ограничений · 3 устройства

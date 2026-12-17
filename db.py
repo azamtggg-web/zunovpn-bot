@@ -400,6 +400,53 @@ def create_or_extend_sub(uid: int, plan_id: str, days: int, devices: int, order_
     return get_active_sub(uid)
 
 
+def create_or_extend_sub_once(uid: int, plan_id: str, days: int, devices: int, order_id: int,
+                              key_text: str | None, key_file_id: str | None):
+    """Применить покупку к подписке строго один раз, атомарно с маркером заказа в kv."""
+    global _dirty
+    marker_key = f"paid_sub_order:{int(order_id)}"
+    now_dt = utcnow()
+    now = iso(now_dt)
+    with _lock:
+        marker = _conn.execute("SELECT 1 FROM kv WHERE key=?", (marker_key,)).fetchone()
+        if marker:
+            sub = _conn.execute(
+                "SELECT * FROM subs WHERE user_id=? AND active=1 AND expires_at>? "
+                "ORDER BY expires_at DESC LIMIT 1", (int(uid), now)
+            ).fetchone()
+            if sub is None:
+                sub = _conn.execute(
+                    "SELECT * FROM subs WHERE user_id=? ORDER BY expires_at DESC LIMIT 1", (int(uid),)
+                ).fetchone()
+            return sub, True
+
+        cur = _conn.execute(
+            "SELECT * FROM subs WHERE user_id=? AND active=1 AND expires_at>? "
+            "ORDER BY expires_at DESC LIMIT 1", (int(uid), now)
+        ).fetchone()
+        if cur:
+            new_exp = parse(cur["expires_at"]) + timedelta(days=int(days))
+            _conn.execute(
+                "UPDATE subs SET plan_id=?, devices=?, expires_at=?, order_id=COALESCE(?, order_id), "
+                "key_text=COALESCE(?, key_text), key_file_id=COALESCE(?, key_file_id), reminded_at=NULL WHERE id=?",
+                (plan_id, int(devices), iso(new_exp), int(order_id), key_text, key_file_id, cur["id"])
+            )
+            sub_id = cur["id"]
+        else:
+            cur = _conn.execute(
+                "INSERT INTO subs(user_id, plan_id, devices, order_id, key_text, key_file_id, activated_at, expires_at) "
+                "VALUES(?,?,?,?,?,?,?,?)",
+                (int(uid), plan_id, int(devices), int(order_id), key_text, key_file_id,
+                 now, iso(now_dt + timedelta(days=int(days))))
+            )
+            sub_id = cur.lastrowid
+        _conn.execute("INSERT INTO kv(key, value) VALUES(?,?)", (marker_key, now))
+        sub = _conn.execute("SELECT * FROM subs WHERE id=?", (sub_id,)).fetchone()
+        _conn.commit()
+        _dirty = True
+        return sub, False
+
+
 def set_sub_key(uid: int, key_text: str) -> None:
     """Запомнить ключ (ссылку подписки) для активной подписки пользователя."""
     cur = _one("SELECT id FROM subs WHERE user_id=? AND active=1 ORDER BY id DESC LIMIT 1", uid)
@@ -452,6 +499,32 @@ def add_devices(uid: int, delta: int = 1, maximum: int | None = None) -> int | N
         devices = min(devices, maximum)
     _q("UPDATE subs SET devices=? WHERE id=?", devices, cur["id"])
     return devices
+
+
+def add_devices_once(uid: int, order_id: int, delta: int = 1,
+                     maximum: int | None = None) -> int | None:
+    """Начислить add-on заказа один раз; devices и маркер фиксируются одной SQLite-транзакцией."""
+    global _dirty
+    marker_key = f"device_addon_order:{int(order_id)}"
+    now = iso(utcnow())
+    with _lock:
+        sub = _conn.execute(
+            "SELECT id, devices FROM subs WHERE user_id=? AND active=1 AND expires_at>? "
+            "ORDER BY expires_at DESC LIMIT 1", (int(uid), now)
+        ).fetchone()
+        if not sub:
+            return None
+        marker = _conn.execute("SELECT 1 FROM kv WHERE key=?", (marker_key,)).fetchone()
+        if marker:
+            return int(sub["devices"])
+        devices = int(sub["devices"]) + int(delta)
+        if maximum is not None:
+            devices = min(devices, int(maximum))
+        _conn.execute("UPDATE subs SET devices=? WHERE id=?", (devices, sub["id"]))
+        _conn.execute("INSERT INTO kv(key, value) VALUES(?,?)", (marker_key, now))
+        _conn.commit()
+        _dirty = True
+        return devices
 
 
 def subs_expiring_within(days: int):
