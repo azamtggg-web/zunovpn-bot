@@ -352,7 +352,7 @@ async def msg_any(m: Message, bot: Bot, state: FSMContext):
     for aid in config.ADMIN_IDS:
         try:
             await bot.send_message(aid, texts.SUPPORT_ADMIN_NEW.format(who=who, uid=uid, lang=lang))
-            await m.copy_to(aid)
+            await m.copy_to(aid, reply_markup=kb.support_reply(uid))
         except TelegramAPIError as e:
             log.warning("поддержка → админ %s: %s", aid, e)
 

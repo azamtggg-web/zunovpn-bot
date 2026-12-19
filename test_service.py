@@ -262,6 +262,40 @@ async def main() -> None:
 
     # ── 5) исчерпанный промокод не привязывается к заказу на шаге оплаты (_attach_promo) → дней ровно по тарифу
     from handlers import user as huser
+
+    # Support copies must carry the inline action so an admin can start the existing reply FSM.
+    support_admin, support_uid = 5010000981, 5010000982
+    old_admin_ids = set(config.ADMIN_IDS)
+    config.ADMIN_IDS.clear()
+    config.ADMIN_IDS.add(support_admin)
+    db.upsert_user(U(support_uid, "support-client"))
+
+    class IdleState:
+        async def get_state(self):
+            return None
+
+    class SupportMessage:
+        def __init__(self):
+            self.from_user = U(support_uid, "support-client")
+            self.text = "Проверьте, пожалуйста, подключение"
+            self.copy_options = None
+
+        async def answer(self, *args, **kwargs):
+            return None
+
+        async def copy_to(self, chat_id, **kwargs):
+            self.copy_options = (chat_id, kwargs)
+
+    try:
+        support_msg = SupportMessage()
+        await huser.msg_any(support_msg, bot, IdleState())
+        assert support_msg.copy_options and support_msg.copy_options[0] == support_admin
+        support_markup = support_msg.copy_options[1].get("reply_markup")
+        assert support_markup.inline_keyboard[0][0].callback_data == f"sup:{support_uid}"
+    finally:
+        config.ADMIN_IDS.clear()
+        config.ADMIN_IDS.update(old_admin_ids)
+    print("4b) сообщение в поддержку админам копируется с inline-кнопкой «Ответить» ✅")
     assert db.create_promo("LATE", 7, 1, None, "")
     db.promo_use("LATE", 5000000009, None)       # лимит 1 → исчерпан
     third = 5000000003
