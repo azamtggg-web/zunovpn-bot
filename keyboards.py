@@ -194,7 +194,7 @@ def renew(lang: str) -> InlineKeyboardMarkup:
 
 
 def devices(lang: str, plan_id: str | None = None) -> InlineKeyboardMarkup:
-    """Клавиатура докупки слота; кнопка отсутствует для не-Premium тарифов."""
+    """Клавиатура докупки слота для активных Basic/Premium тарифов."""
     from config import plan_allows_device_addons
     rows = []
     if plan_id is not None and plan_allows_device_addons(plan_id):
@@ -243,7 +243,7 @@ def admin_order(order) -> InlineKeyboardMarkup:
     if order["status"] == "awaiting":
         return mk([[ib("✅ Оплата получена", f"adm:ok:{order['id']}", "success"),
                     ib("❌ Отклонить", f"adm:no:{order['id']}", "danger")]])
-    label = "📱 Добавить устройство" if order["plan_id"] == DEVICE_ADDON_ID else "🔑 Выдать ключ"
+    label = "📱 Добавить устройство" if order["plan_id"] == DEVICE_ADDON_ID else "🤖 Автовыдача"
     return mk([[ib(label, f"adm:key:{order['id']}", "primary")]])
 
 

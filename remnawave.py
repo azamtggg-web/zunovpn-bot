@@ -24,6 +24,17 @@ class RemnawaveError(RuntimeError):
     """Ошибка запроса к Remnawave API."""
 
 
+def _positive_hwid_limit(value) -> int:
+    """Remnawave HWID limit must always be an explicit positive integer, never null/zero/unlimited."""
+    try:
+        limit = int(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise RemnawaveError("hwidDeviceLimit должен быть явно задан положительным целым числом") from exc
+    if limit <= 0:
+        raise RemnawaveError("hwidDeviceLimit должен быть больше 0; безлимитный HWID запрещён")
+    return limit
+
+
 def enabled() -> bool:
     """Автовыдача включена при наличии URL, API-токена и обоих UUID сквадов."""
     return bool(REMNAWAVE_URL and REMNAWAVE_API_TOKEN
@@ -101,6 +112,7 @@ class Remnawave:
                           traffic_limit_bytes: int, hwid_device_limit: int,
                           telegram_id: int, active_internal_squads: list[str],
                           description: str | None = None) -> dict:
+        hwid_device_limit = _positive_hwid_limit(hwid_device_limit)
         squad_ids = [str(value).strip() for value in active_internal_squads if str(value).strip()]
         if not squad_ids:
             raise RemnawaveError("active_internal_squads должен содержать UUID сквада")
@@ -120,6 +132,9 @@ class Remnawave:
 
     async def update_user(self, user_id: int, fields: dict) -> dict:
         payload = dict(fields)
+        if "hwidDeviceLimit" not in payload:
+            raise RemnawaveError("Каждый Remnawave update должен явно передавать hwidDeviceLimit")
+        payload["hwidDeviceLimit"] = _positive_hwid_limit(payload["hwidDeviceLimit"])
         payload["id"] = int(user_id)
         return await self._request("PATCH", "/api/users", json_body=payload)
 

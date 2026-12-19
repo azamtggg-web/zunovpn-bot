@@ -164,14 +164,23 @@ def set_consent(uid: int, version: str) -> None:
 
 
 def upsert_user(u, ref_by: int | None = None) -> bool:
-    """Возвращает True, если пользователь новый."""
-    existed = _one("SELECT 1 FROM users WHERE id=?", u.id) is not None
-    if existed:
-        _q("UPDATE users SET username=?, first_name=? WHERE id=?", u.username, u.first_name, u.id)
-    else:
-        _q("INSERT INTO users(id, username, first_name, ref_by, created_at) VALUES(?,?,?,?,?)",
-           u.id, u.username, u.first_name, ref_by, iso(utcnow()))
-    return not existed
+    """Atomically register/update a user; return True only for the first registration."""
+    global _dirty
+    uid = int(u.id)
+    if ref_by is not None and int(ref_by) == uid:
+        ref_by = None
+    with _lock:
+        cur = _conn.execute(
+            "INSERT OR IGNORE INTO users(id, username, first_name, ref_by, created_at) VALUES(?,?,?,?,?)",
+            (uid, u.username, u.first_name, ref_by, iso(utcnow())),
+        )
+        is_new = cur.rowcount == 1
+        if not is_new:
+            _conn.execute("UPDATE users SET username=?, first_name=? WHERE id=?",
+                          (u.username, u.first_name, uid))
+        _conn.commit()
+        _dirty = True
+        return is_new
 
 
 def get_user(uid: int):
@@ -381,6 +390,76 @@ def get_active_sub(uid: int):
 
 def get_latest_sub(uid: int):
     return _one("SELECT * FROM subs WHERE user_id=? ORDER BY expires_at DESC LIMIT 1", uid)
+
+
+def get_user_referrer(uid: int) -> int | None:
+    row = _one("SELECT ref_by FROM users WHERE id=?", int(uid))
+    return int(row["ref_by"]) if row and row["ref_by"] is not None else None
+
+
+def apply_referral_signup_bonus(invited_uid: int, referrer_uid: int, days: int,
+                                fallback_plan_id: str = "trial", fallback_devices: int = 1):
+    """Apply one immediate signup bonus atomically; return (subscription, awarded, created_new_sub)."""
+    global _dirty
+    invited_uid, referrer_uid, days = int(invited_uid), int(referrer_uid), int(days)
+    if invited_uid == referrer_uid or days <= 0:
+        return None, False, False
+    now_dt = utcnow()
+    now = iso(now_dt)
+    marker_key = f"referral_signup_bonus:{invited_uid}"
+    with _lock:
+        _conn.execute("BEGIN IMMEDIATE")
+        try:
+            invited = _conn.execute("SELECT ref_by FROM users WHERE id=?", (invited_uid,)).fetchone()
+            inviter = _conn.execute("SELECT 1 FROM users WHERE id=?", (referrer_uid,)).fetchone()
+            if (not invited or not inviter or invited["ref_by"] is None
+                    or int(invited["ref_by"]) != referrer_uid):
+                _conn.rollback()
+                return None, False, False
+
+            claimed = _conn.execute("SELECT 1 FROM kv WHERE key=?", (marker_key,)).fetchone()
+            if claimed:
+                sub = _conn.execute(
+                    "SELECT * FROM subs WHERE user_id=? AND active=1 AND expires_at>? "
+                    "ORDER BY expires_at DESC LIMIT 1", (referrer_uid, now)
+                ).fetchone()
+                if sub is None:
+                    sub = _conn.execute(
+                        "SELECT * FROM subs WHERE user_id=? ORDER BY expires_at DESC LIMIT 1",
+                        (referrer_uid,),
+                    ).fetchone()
+                _conn.commit()
+                return sub, False, False
+
+            _conn.execute("INSERT INTO kv(key, value) VALUES(?,?)", (marker_key, str(referrer_uid)))
+            sub = _conn.execute(
+                "SELECT * FROM subs WHERE user_id=? AND active=1 AND expires_at>? "
+                "ORDER BY expires_at DESC LIMIT 1", (referrer_uid, now)
+            ).fetchone()
+            created_new_sub = sub is None
+            if sub:
+                new_expiry = iso(parse(sub["expires_at"]) + timedelta(days=days))
+                _conn.execute("UPDATE subs SET expires_at=?, reminded_at=NULL WHERE id=?",
+                              (new_expiry, sub["id"]))
+                sub = _conn.execute("SELECT * FROM subs WHERE id=?", (sub["id"],)).fetchone()
+            else:
+                # Retain expired rows as history, but start a fresh active Basic grant.
+                _conn.execute("UPDATE subs SET active=0 WHERE user_id=? AND active=1 AND expires_at<=?",
+                              (referrer_uid, now))
+                _conn.execute(
+                    "INSERT INTO subs(user_id, plan_id, devices, order_id, key_text, key_file_id, "
+                    "activated_at, expires_at) VALUES(?,?,?,?,?,?,?,?)",
+                    (referrer_uid, fallback_plan_id, int(fallback_devices), None, None, None,
+                     now, iso(now_dt + timedelta(days=days))),
+                )
+                sub_id = _conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+                sub = _conn.execute("SELECT * FROM subs WHERE id=?", (sub_id,)).fetchone()
+            _conn.commit()
+            _dirty = True
+            return sub, True, created_new_sub
+        except Exception:
+            _conn.rollback()
+            raise
 
 
 def create_or_extend_sub(uid: int, plan_id: str, days: int, devices: int, order_id: int | None,

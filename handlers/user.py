@@ -65,6 +65,16 @@ def _attach_promo(uid: int, oid: int, code: str | None) -> None:
         db.set_order_promo(oid, None, 0)
 
 
+def _find_open_order_at_price(uid: int, plan_id: str, price: int):
+    """Do not reuse an open invoice created at a previous tariff/add-on price."""
+    order = db.find_open_order(uid, plan_id)
+    if order and int(order["amount"]) != int(price):
+        # Keep any late payment tied to its original amount/order; create a fresh order below.
+        db.set_order_status(int(order["id"]), "expired")
+        return None
+    return order
+
+
 def L(uid: int) -> str:
     return db.get_lang(uid)
 
@@ -144,9 +154,12 @@ async def show_devices(bot: Bot, uid: int, lang: str) -> None:
     sub = db.get_active_sub(uid)
     if not sub:
         return await bot.send_message(uid, texts.t(lang, "no_sub_for_devices"))
-    if sub["devices"] >= DEVICES_MAX:
+    limit = config.plan_device_limit(sub["plan_id"], sub["devices"])
+    if not config.plan_allows_device_addons(sub["plan_id"]):
+        return await bot.send_message(uid, texts.t(lang, "device_addon_premium_only"))
+    if limit >= DEVICES_MAX:
         return await bot.send_message(uid, texts.t(lang, "devices_max", max=DEVICES_MAX))
-    await bot.send_message(uid, screens.devices_screen(uid, lang), reply_markup=kb.devices(lang),
+    await bot.send_message(uid, screens.devices_screen(uid, lang), reply_markup=kb.devices(lang, sub["plan_id"]),
                            disable_web_page_preview=True)
 
 
@@ -184,7 +197,7 @@ async def cmd_start(m: Message, bot: Bot):
             ref = int(args[1][4:])
         except ValueError:
             ref = None
-    if ref == m.from_user.id:
+    if ref == m.from_user.id or (ref is not None and not db.get_user(ref)):
         ref = None
     is_new = db.upsert_user(m.from_user, ref_by=ref)
     if config.BOOTSTRAP_ADMIN and not config.ADMIN_IDS:
@@ -215,9 +228,8 @@ async def cmd_start(m: Message, bot: Bot):
         await send_main(bot, m.from_user.id)
     else:
         await send_consent(bot, m.from_user.id)
-    if is_new and ref and db.get_user(ref):
-        lang_ref = L(ref)
-        await service.safe_send(bot, ref, texts.t(lang_ref, "invite_referrer_notify"))
+    if is_new and ref:
+        await service.award_referral_signup_bonus(bot, m.from_user.id, ref)
 
 
 # ── команды ──
@@ -423,8 +435,15 @@ async def cb_plan(cb: CallbackQuery):
     if pid != DEVICE_ADDON_ID and pid not in PLAN_BY_ID:
         return await cb.answer("Недоступно", show_alert=True)
     lang = L(cb.from_user.id)
-    if pid == DEVICE_ADDON_ID and not db.get_active_sub(cb.from_user.id):
-        return await cb.answer(texts.t(lang, "no_sub_for_devices"), show_alert=True)
+    if pid == DEVICE_ADDON_ID:
+        sub = db.get_active_sub(cb.from_user.id)
+        if not sub:
+            return await cb.answer(texts.t(lang, "no_sub_for_devices"), show_alert=True)
+        limit = config.plan_device_limit(sub["plan_id"], sub["devices"])
+        if not config.plan_allows_device_addons(sub["plan_id"]):
+            return await cb.answer(texts.t(lang, "device_addon_premium_only"), show_alert=True)
+        if limit >= DEVICES_MAX:
+            return await cb.answer(texts.t(lang, "devices_max", max=DEVICES_MAX), show_alert=True)
     await edit(cb, screens.plan_screen(lang, pid), kb.plan_confirm(lang, pid, _promo_for(cb.from_user.id)))
 
 
@@ -433,6 +452,15 @@ async def cb_buy(cb: CallbackQuery, bot: Bot):
     pid = cb.data.split(":", 1)[1]
     uid = cb.from_user.id
     lang = L(uid)
+    if pid == DEVICE_ADDON_ID:
+        sub = db.get_active_sub(uid)
+        if not sub:
+            return await cb.answer(texts.t(lang, "no_sub_for_devices"), show_alert=True)
+        limit = config.plan_device_limit(sub["plan_id"], sub["devices"])
+        if not config.plan_allows_device_addons(sub["plan_id"]):
+            return await cb.answer(texts.t(lang, "device_addon_premium_only"), show_alert=True)
+        if limit >= DEVICES_MAX:
+            return await cb.answer(texts.t(lang, "devices_max", max=DEVICES_MAX), show_alert=True)
     if not await channel.require(bot, uid, lang, force=True):
         _pending_buy[uid] = pid      # запоминаем, что оплачивали — вернём сюда после подписки
         return await cb.answer()
@@ -447,7 +475,7 @@ async def cb_buy(cb: CallbackQuery, bot: Bot):
     code = None if pid == DEVICE_ADDON_ID else _pending_promo.pop(uid, None)   # промокод — только для тарифов
 
     if ROLLY_ENABLED:
-        order = db.find_open_order(uid, pid)
+        order = _find_open_order_at_price(uid, pid, price)
         oid = order["id"] if order else db.create_order(uid, pid, price, via="rollypay")
         _attach_promo(uid, oid, code)
         order = db.get_order(oid)
@@ -463,7 +491,7 @@ async def cb_buy(cb: CallbackQuery, bot: Bot):
             db.set_payment_id(oid, pay_id)
         return await edit(cb, screens.pay_url_screen(lang, order), kb.pay_url(lang, oid, resp["pay_url"], price))
 
-    order = db.find_open_order(uid, pid)
+    order = _find_open_order_at_price(uid, pid, price)
     oid = order["id"] if order else db.create_order(uid, pid, price, via="manual")
     _attach_promo(uid, oid, code)
     order = db.get_order(oid)

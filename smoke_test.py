@@ -56,6 +56,8 @@ print("\n=== моя подписка ===")
 print(screens.my_screen(u.id, lang))
 print("\n=== устройства ===")
 print(screens.devices_screen(u.id, lang))
+assert config.plan_allows_device_addons("b30") and config.plan_allows_device_addons("p30")
+assert config.plan_device_limit("b30", 5) == config.plan_device_limit("p30", 8) == 5
 print("Basic device limit:", config.plan_device_limit(sub["plan_id"], sub["devices"]), "; add-on allowed:",
       config.plan_allows_device_addons(sub["plan_id"]))
 print("\n=== приглашение ===")

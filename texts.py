@@ -70,8 +70,8 @@ T = {
     "tier_basic_total": {"ru": "📏 Лимит общий на весь срок — не сбрасывается", "en": "📏 The cap covers the whole period — no resets"},
     "tier_devices": {"ru": "📱 Устройств в тарифе: <b>{dev}</b>.",
                      "en": "📱 Devices included: <b>{dev}</b>."},
-    "tier_devices_addon": {"ru": "➕ На Premium можно докупить слоты — всего до <b>{max}</b> устройств.",
-                            "en": "➕ Premium can add device slots — up to <b>{max}</b> devices total."},
+    "tier_devices_addon": {"ru": "➕ На Basic и Premium можно докупить слот за <b>{price}</b> — всего до <b>{max}</b> устройств.",
+                            "en": "➕ Basic and Premium can add a slot for <b>{price}</b> — up to <b>{max}</b> devices total."},
     "tier_choose": {"ru": "⬇️ <b>Выберите срок подписки:</b>", "en": "⬇️ <b>Choose your subscription period:</b>"},
     "channel_gate": {
         "ru": ("📢 <b>Подпишитесь на наш канал</b>\n\n"
@@ -150,8 +150,8 @@ T = {
         "en": "✅ <b>Request #{oid} received!</b>\n\nWe’re verifying the payment and will send your key here — usually within 10–15 minutes.",
     },
     "paid_wait_key": {
-        "ru": "✅ <b>Оплата получена!</b>\n\nЗаказ <b>#{oid}</b> подтвержден. Ключ готовится и придет сюда в течение нескольких минут — обычно быстрее.",
-        "en": "✅ <b>Payment received!</b>\n\nOrder <b>#{oid}</b> confirmed. Your key is being prepared and will arrive here within a few minutes — usually faster.",
+        "ru": "✅ <b>Оплата получена!</b>\n\nЗаказ <b>#{oid}</b> подтверждён. Бот автоматически создаёт/обновляет подписку в Remnawave и пришлёт готовую ссылку сюда. Поддержка уведомлена о задержке.",
+        "en": "✅ <b>Payment received!</b>\n\nOrder <b>#{oid}</b> confirmed. The bot is automatically creating/updating your Remnawave subscription and will send the ready link here. Support has been notified about the delay.",
     },
     "check_pending": {
         "ru": "⏳ Платеж пока не найден (статус: <code>{status}</code>). Если вы оплатили — подождите 1–2 минуты и нажмите «Проверить оплату» еще раз.",
@@ -221,12 +221,12 @@ T = {
         "en": "✅ Payment for the extra device was received. The access update is delayed — support has been notified.",
     },
     "no_sub_for_devices": {
-        "ru": "⛔ Нет активной подписки. Дополнительные устройства доступны только на Premium.",
-        "en": "⛔ No active subscription. Extra device slots are available on Premium only.",
+        "ru": "⛔ Нет активной подписки Basic/Premium. Сначала оформите подписку.",
+        "en": "⛔ No active Basic/Premium subscription. Purchase a subscription first.",
     },
     "device_addon_premium_only": {
-        "ru": "⛔ На Базовой доступно ровно 1 устройство. Докупить слоты можно только на Premium.",
-        "en": "⛔ Basic includes exactly 1 device. Extra slots can be purchased on Premium only.",
+        "ru": "⛔ Дополнительные слоты доступны только на активной подписке Basic или Premium.",
+        "en": "⛔ Extra slots are available only on an active Basic or Premium subscription.",
     },
     "device_addon_payment_review": {
         "ru": "⚠️ Дополнительный слот не начислен. Поддержка уведомлена и проверит оплаченный заказ.",
@@ -234,9 +234,17 @@ T = {
     },
     "devices_max": {"ru": "ℹ️ На вашем тарифе уже максимум устройств (<b>{max}</b>).",
                     "en": "ℹ️ Your plan already has the maximum number of devices (<b>{max}</b>)."},
-    "referral_bonus": {
-        "ru": f"🎁 <b>Вам начислено {REFERRAL_BONUS_DAYS} дн. за друга!</b>\nПо вашей ссылке купили подписку — срок вашего доступа продлен.\nНовый срок действия: <b>{{expires}}</b>",
-        "en": f"🎁 <b>+{REFERRAL_BONUS_DAYS} days for a friend!</b>\nSomeone bought a subscription via your link — your access has been extended.\nNew expiry date: <b>{{expires}}</b>",
+    "referral_signup_bonus_existing": {
+        "ru": "🎁 <b>Вам начислено +{days} {dd} за нового друга!</b>\nВаш активный тариф сохранён и продлён до <b>{expires}</b>.\n\n🔑 Ваша готовая ссылка:\n<code>{url}</code>",
+        "en": "🎁 <b>+{days} {dd} for a new friend!</b>\nYour active plan is unchanged and now runs until <b>{expires}</b>.\n\n🔑 Your ready-to-use link:\n<code>{url}</code>",
+    },
+    "referral_signup_bonus_new": {
+        "ru": "🎁 <b>Вам начислено +{days} {dd} за нового друга!</b>\nАктивной подписки не было — создана базовая подписка Basic на {days} {dd}, действует до <b>{expires}</b>. Устройство: 1.\n\n🔑 Ваша готовая ссылка:\n<code>{url}</code>",
+        "en": "🎁 <b>+{days} {dd} for a new friend!</b>\nYou had no active subscription, so a Basic subscription was created for {days} {dd}, until <b>{expires}</b>. Devices: 1.\n\n🔑 Your ready-to-use link:\n<code>{url}</code>",
+    },
+    "referral_signup_sync_failed": {
+        "ru": "🎁 +{days} {dd} за нового друга уже начислены. Синхронизация доступа задержалась — поддержка уведомлена.",
+        "en": "🎁 +{days} {dd} for your new friend has been credited. Access synchronization is delayed — support has been notified.",
     },
     # ── рефералка: бонус приглашённому + подсказка «делиться в личке» ──
     "ref_invitee_bonus": {
@@ -325,22 +333,22 @@ T = {
         "ru": (f"🌴 <b>О сервисе {BRAND}</b>\n\n> ⚡ <b>Высокая скорость</b> и стабильное соединение без ограничений по трафику.\n"
                f"> 🔒 <b>Современное шифрование</b> - ваши данные под защитой.\n"
                f"> 📲 Работает на <b>iOS, Android, Windows, macOS</b> и роутерах.\n"
-               f"> 🔄 Устройств в тарифе: <b>1 на «Базовой» и 3 на «Premium»</b>; на Premium можно докупить до 5.\n"
+               f"> 🔄 Включено: <b>1 устройство на Basic, 3 на Premium</b>; на обоих тарифах можно докупить до 5 всего.\n"
                f"> 🛟 Поддержка отвечает лично, без ботов-автоответов.\n> 📄 Работаем по публичной оферте: условия и политика конфиденциальности — кнопки под этим текстом.\n\n⭐ <b>{BRAND}</b> - включил и пользуешься."),
         "en": (f"🌴 <b>About {BRAND}</b>\n\n> ⚡ <b>High speed</b> and a stable connection with unlimited traffic.\n"
                f"> 🔒 <b>Modern encryption</b> — your data stays protected.\n"
                f"> 📲 Works on <b>iOS, Android, Windows, macOS</b> and routers.\n"
-               f"> 🔄 Devices included: <b>1 on Basic, 3 on Premium</b>; Premium can add up to 5 total.\n"
+               f"> 🔄 Devices included: <b>1 on Basic, 3 on Premium</b>; both plans can add slots up to 5 total.\n"
                f"> 🛟 Real human support, no auto-replies.\n> 📄 We operate under public Terms of Service; documents — buttons below this text.\n\n⭐ <b>{BRAND}</b> — connect and forget."),
     },
     "devices": {
-        "ru": ("📱 <b>Устройства Premium</b>\n\n> 📦 Включено устройств: <b>{devices}</b>.\n"
-               f"> 💻 Можно докупить до <b>{DEVICES_MAX}</b> всего.\n"
-               "> 🔑 Один ключ на все устройства — установите приложение и вставьте ключ.\n\n"
+        "ru": ("📱 <b>Устройства подписки</b>\n\n> 📦 Текущий лимит устройств: <b>{devices}</b>.\n"
+               f"> 💻 На Basic и Premium можно докупить до <b>{DEVICES_MAX}</b> всего.\n"
+               "> 🔑 Одна ссылка подписки для всех устройств — установите приложение и импортируйте её.\n\n"
                f"➕ Докупить 1 устройство — <b>{{price}}</b>"),
-        "en": ("📱 <b>Premium devices</b>\n\n> 📦 Devices included: <b>{devices}</b>.\n"
-               f"> 💻 Add slots up to <b>{DEVICES_MAX}</b> total.\n"
-               "> 🔑 One key for all devices — install the app and paste the key.\n\n"
+        "en": ("📱 <b>Subscription devices</b>\n\n> 📦 Current device limit: <b>{devices}</b>.\n"
+               f"> 💻 Both Basic and Premium can add slots up to <b>{DEVICES_MAX}</b> total.\n"
+               "> 🔑 One subscription link for all devices — install the app and import it.\n\n"
                f"➕ Add 1 device — <b>{{price}}</b>"),
     },
     "cabinet": {"ru": "👤 <b>Личный кабинет</b>\n\n🌐 <a href=\"{url}\">{host}</a>\n\nТам можно управлять подпиской и устройствами.",
@@ -356,13 +364,9 @@ T = {
                "Send the link to a friend — they get a fast and convenient VPN, you get a bonus."),
     },
     "invite_bonus": {
-        "ru": f"\n🎁 За каждую покупку друга — <b>+{REFERRAL_BONUS_DAYS} "
-              f"{plural_ru(REFERRAL_BONUS_DAYS, 'день', 'дня', 'дней')}</b>, если у вас есть активная платная подписка.",
-        "en": f"\n🎁 Get <b>+{REFERRAL_BONUS_DAYS} {days_word('en', REFERRAL_BONUS_DAYS)}</b> for each friend’s purchase while you have an active paid subscription.",
-    },
-    "invite_referrer_notify": {
-        "ru": "👥 По вашей ссылке зарегистрировался новый пользователь. После его оплаты начислим +5 дней, если на этот момент у вас есть активная платная подписка.",
-        "en": "👥 A new user signed up via your link. After their purchase, you’ll get +5 days if you have an active paid subscription at that time.",
+        "ru": f"\n🎁 За каждого нового пользователя, впервые запустившего бота по вашей ссылке, — <b>+{REFERRAL_BONUS_DAYS} "
+              f"{plural_ru(REFERRAL_BONUS_DAYS, 'день', 'дня', 'дней')}</b> сразу. Если у вас нет активной подписки, будет создан Basic.",
+        "en": f"\n🎁 Get <b>+{REFERRAL_BONUS_DAYS} {days_word('en', REFERRAL_BONUS_DAYS)}</b> as soon as a new user starts the bot through your link. If you have no active plan, a Basic subscription is created.",
     },
     "my": {
         "ru": ("📱 <b>Моя подписка</b>\n\n> 📦 Тариф: <b>{plan}</b>\n> 📅 Действует до: <b>{expires}</b> (осталось {days} {dd})\n"
@@ -419,9 +423,7 @@ ADMIN_HELP = (
 )
 
 ASK_KEY = (
-    "🔑 <b>Выдайте ключ</b>\n\n"
-    "Отправьте сюда ключ для <b>{who}</b> (тариф «{plan}»):\n"
-    "• <b>текстом</b> — ссылка вида <code>https://…/sub/xxxx</code> или <code>vless://…</code>, <code>wg://…</code>\n"
-    "• или <b>файлом</b> — <code>.conf</code> / <code>.txt</code>\n\n"
-    "Клиент получит его автоматически. /cancel — отмена."
+    "🤖 <b>Автовыдача через Remnawave</b>\n\n"
+    "Бот автоматически создаёт или обновляет пользователя и отправляет клиенту subscription-ссылку.\n"
+    "Ручной ввод ключей отключён. Если панель недоступна, настройте API и повторите автовыдачу."
 )

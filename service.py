@@ -130,9 +130,6 @@ async def on_payment_paid(bot: Bot, order_id: int, payment_id: str | None = None
             if not order or order["status"] in ("issued", "refunded", "chargeback", "rejected"):
                 return False
             retry = order["status"] == "paid"
-            if retry and not remnawave.enabled():
-                # В ручном режиме повторный webhook не должен снова слать то же уведомление.
-                return False
             if payment_id:
                 db.set_payment_id(order_id, payment_id)
             if not retry:
@@ -144,25 +141,19 @@ async def on_payment_paid(bot: Bot, order_id: int, payment_id: str | None = None
             if order["plan_id"] == DEVICE_ADDON_ID:
                 return await grant_device(bot, uid, order_id, admin_id=0)
 
-            if remnawave.enabled():
-                # При сбое заказ остаётся paid; повторный вебхук сверит панель с SQLite без повторного продления.
-                try:
-                    await issue_key(bot, uid=uid, plan_id=order["plan_id"], order_id=order_id,
-                                    key_text=None, key_file_id=None, admin_id=0)
-                    await notify_admins(bot, "💰 <b>Оплата получена (RollyPay) — ключ выдан автоматически</b>\n"
-                                            + order_brief(db.get_order(order_id), "авто-оплата"))
-                except Exception as e:  # noqa: BLE001
-                    log.exception("auto issue failed")
-                    await safe_send(bot, uid, texts.t(lang, "paid_wait_key", oid=order_id))
-                    await notify_admins(bot, f"💰 <b>Оплата получена, но автовыдача не удалась</b> ({e}) — проверьте выдачу\n"
-                                              + order_brief(db.get_order(order_id), "авто-оплата"),
-                                        kb.admin_order(db.get_order(order_id)))
-                return True
-
-            # Панель не настроена — ключ выдаст админ, предупреждаем клиента.
-            await safe_send(bot, uid, texts.t(lang, "paid_wait_key", oid=order_id))
-            await notify_admins(bot, "💰 <b>Оплата получена (RollyPay)</b>\n" + order_brief(order, "авто-оплата"),
-                                kb.admin_order(order))
+            # Автовыдача обязательна. При сбое заказ остаётся paid; повторный webhook сверит панель с SQLite
+            # без повторного продления. Ручная выдача ключа для Basic/Premium не используется.
+            try:
+                await issue_key(bot, uid=uid, plan_id=order["plan_id"], order_id=order_id,
+                                key_text=None, key_file_id=None, admin_id=0)
+                await notify_admins(bot, "💰 <b>Оплата получена — ключ выдан автоматически через Remnawave</b>\n"
+                                        + order_brief(db.get_order(order_id), "авто-оплата"))
+            except Exception as e:  # noqa: BLE001
+                log.exception("auto issue failed")
+                await safe_send(bot, uid, texts.t(lang, "paid_wait_key", oid=order_id))
+                await notify_admins(bot, f"💰 <b>Оплата получена, автоматическая выдача ожидает настройки/повтора</b> ({e})\n"
+                                          + order_brief(db.get_order(order_id), "авто-оплата"),
+                                    kb.admin_order(db.get_order(order_id)))
             return True
 
 
@@ -259,7 +250,7 @@ async def _sync_device_panel(bot: Bot, uid: int, lang: str, sub, expected_device
 
 
 async def grant_device(bot: Bot, uid: int, order_id: int | None, admin_id: int) -> bool:
-    """Добавить слот только Premium (3→5), атомарно в SQLite и затем синхронизировать панель."""
+    """Добавить оплаченный слот Basic (1→5) или Premium (3→5), затем синхронизировать панель."""
     lang = db.get_lang(uid)
     current_sub = db.get_active_sub(uid)
     if not current_sub:
@@ -280,7 +271,7 @@ async def grant_device(bot: Bot, uid: int, order_id: int | None, admin_id: int) 
             await _sync_device_panel(bot, uid, lang, current_sub, normalized_devices)
         return await _reject_device_addon(
             bot, uid, order_id, admin_id, user_key="device_addon_premium_only",
-            reason=f"add-on доступен только Premium (текущий plan_id={current_sub['plan_id']})",
+            reason=f"add-on доступен только на активных тарифах Basic/Premium (plan_id={current_sub['plan_id']})",
         )
 
     addon_already_applied = bool(order_id and db.kv_get(f"device_addon_order:{int(order_id)}"))
@@ -303,6 +294,13 @@ async def grant_device(bot: Bot, uid: int, order_id: int | None, admin_id: int) 
     panel_sync_failed = False
     if remnawave.enabled():
         panel_sync_failed = await _sync_device_panel(bot, uid, lang, current_sub, devices)
+    else:
+        panel_sync_failed = True
+        await notify_admins(
+            bot,
+            f"⚠️ Оплаченный add-on устройства для пользователя <code>{uid}</code> сохранён в SQLite "
+            "и ожидает Remnawave. Настройте REMNAWAVE_URL, REMNAWAVE_API_TOKEN и UUID сквадов, затем повторите выдачу.",
+        )
 
     from texts import devices_word
     if panel_sync_failed:
@@ -338,7 +336,7 @@ async def refresh_key(uid: int) -> None:
         db.set_sub_key(uid, url)
         log.info("refresh_key %s: ссылка подписки обновлена", uid)
     # Подхватываем новые локационные ссылки Hysteria2 у уже существующих Premium-подписок.
-    await _sync_hy2(uid, sub, muser, plan_data_limit_gb(sub["plan_id"]))
+    await _sync_hy2(uid, sub, muser)
 
 
 async def deliver_key(bot: Bot, uid: int, lang: str, sub) -> None:
@@ -381,7 +379,14 @@ def _order_promo(uid: int, order_id: int | None) -> tuple[str | None, int]:
 
 async def issue_key(bot: Bot, *, uid: int, plan_id: str, order_id: int | None,
                     key_text: str | None, key_file_id: str | None, admin_id: int) -> None:
-    """Записывает/продлевает подписку, отправляет ключ клиенту, закрывает заказ, начисляет реферальный бонус."""
+    """Обязательно создать/обновить Remnawave, сохранить и сразу отправить subscriptionUrl."""
+    if not remnawave.enabled():
+        raise RuntimeError(
+            "Remnawave API не настроена: для автоматической выдачи укажите REMNAWAVE_URL, "
+            "REMNAWAVE_API_TOKEN и UUID сквадов Basic/LTE. Ручной ключ не используется."
+        )
+    if key_text or key_file_id:
+        log.warning("legacy manual key input ignored for automatic Remnawave issuance (uid=%s)", uid)
     plan = PLAN_BY_ID.get(plan_id)
     if plan is None:      # заказ на старый (удалённый) тариф — выдаём базовый на 30 дней
         plan = PLANS[0]
@@ -395,26 +400,25 @@ async def issue_key(bot: Bot, *, uid: int, plan_id: str, order_id: int | None,
     # не даёт повторному вебхуку продлить даже после следующей покупки, изменившей subs.order_id.
     promo_code, promo_days = _order_promo(uid, order_id)
     new_dev = plan_device_limit(plan.id)
-    # Сохранить купленные add-on слоты можно только при продлении/смене Premium.
-    # Переход на Basic всегда жёстко обнуляет лишние устройства до 1.
+    # Сохранить купленные слоты при продлении/смене Basic↔Premium; ограничение 5 остаётся общим.
     if cur and plan_allows_device_addons(plan.id) and plan_allows_device_addons(cur["plan_id"]):
         addons = max(0, int(cur["devices"]) - plan_devices(cur["plan_id"]))
         new_dev = plan_device_limit(plan.id, plan_devices(plan.id) + addons)
+    # Старые manual key аргументы намеренно не передаются: единственный ключ — ссылка Remnawave.
     if order_id:
         sub, already_applied = db.create_or_extend_sub_once(
-            uid, plan.id, plan.days + promo_days, new_dev, order_id, key_text, key_file_id
+            uid, plan.id, plan.days + promo_days, new_dev, order_id, None, None
         )
     else:
         already_applied = False
         sub = db.create_or_extend_sub(uid, plan.id, plan.days + promo_days, new_dev,
-                                      None, key_text, key_file_id)
+                                      None, None, None)
     if sub is None:
         raise RuntimeError(f"Не удалось найти подписку после применения заказа #{order_id}")
     if promo_code:
         db.promo_use(promo_code, uid, order_id)
-    if remnawave.enabled() and not key_file_id and not key_text:
-        extend_days = 0 if already_applied else plan.days + promo_days
-        sub = await _panel_provision(uid, sub, extend_days=extend_days)
+    extend_days = 0 if already_applied else plan.days + promo_days
+    sub = await _panel_provision(uid, sub, extend_days=extend_days)
     await deliver_key(bot, uid, lang, sub)
     if order_id:
         db.set_order_status(order_id, "issued", admin_id)
@@ -449,10 +453,11 @@ def hysteria2_link(username: str, muser: dict, *, host: str | None = None,
     return f"hysteria2://{username}:{uuid}@{host}:{port}/{sni_query}"
 
 
-async def _sync_hy2(uid: int, sub, muser: dict, limit_gb: int):
+async def _sync_hy2(uid: int, sub, muser: dict):
     """Premium (безлимит) получает ссылки Hysteria2 для NL и DE; Basic — ни одной."""
     username = remnawave.username_for(uid)
-    premium = not limit_gb  # мост на каждом узле пускает только data_limit=0
+    tier = config.TIER_BY_PLAN.get(str(db.row_get(sub, "plan_id") or ""))
+    premium = bool(tier and tier.id == "premium")
     want_nl = hysteria2_link(username, muser) if premium else None
     want_de = hysteria2_link(username, muser, host=config.HYSTERIA2_DE_HOST,
                              port=config.HYSTERIA2_DE_PORT, sni=config.HYSTERIA2_DE_SNI) if premium else None
@@ -473,9 +478,12 @@ async def _panel_provision(uid: int, sub, extend_days: int = 0):
     limit_gb = plan_data_limit_gb(sub["plan_id"])
     limit_bytes = limit_gb * GB
     squad_uuid = remnawave.squad_uuid_for_plan(sub["plan_id"])
-    # Basic всегда 1; Premium держит базовые 3 и оплаченные add-on слоты, не выше 5.
+    # Basic: минимум 1; Premium: минимум 3; оплаченные add-on слоты не выше 5.
+    # Никаких null/0/«безлимита»: лимит всегда вычисляется из текущего тарифа и SQLite.
     stored_devices = int(sub["devices"] or 0)
     device_limit = plan_device_limit(sub["plan_id"], stored_devices)
+    if device_limit <= 0:
+        raise RuntimeError(f"Некорректный hwidDeviceLimit для пользователя {uid}: {device_limit}")
     if stored_devices != device_limit:
         db.set_active_sub_devices(uid, device_limit)
         sub = db.get_active_sub(uid) or sub
@@ -539,50 +547,59 @@ async def _panel_provision(uid: int, sub, extend_days: int = 0):
             db.set_sub_key(uid, url)
             sub = db.get_active_sub(uid) or sub
 
-    return await _sync_hy2(uid, sub, muser, limit_gb)  # Premium → дополнительные Hysteria2-ссылки, Basic → убрать
+    return await _sync_hy2(uid, sub, muser)  # Premium → дополнительные Hysteria2-ссылки, Basic → убрать
 
 
-def _active_paid_sub(uid: int):
-    """Return only a live Basic/Premium subscription backed by a recorded paid order.
+async def award_referral_signup_bonus(bot: Bot, invited_uid: int, referrer_uid: int | None = None) -> bool:
+    """Award +5 to the inviter on a new invitee's first /start, then provision the same Basic/Premium tier."""
+    if REFERRAL_BONUS_DAYS <= 0:
+        return False
+    invited_uid = int(invited_uid)
+    referrer_uid = db.get_user_referrer(invited_uid) if referrer_uid is None else int(referrer_uid)
+    if not referrer_uid or int(referrer_uid) == invited_uid:
+        return False
 
-    Trial/legacy rows, free grants and stale subscriptions do not qualify as a paid referrer.
-    """
-    sub = db.get_active_sub(uid)
-    if not sub:
-        return None
-    plan_id = str(sub["plan_id"])
-    plan = PLAN_BY_ID.get(plan_id)
-    order_id = db.row_get(sub, "order_id")
-    if not plan or plan.price <= 0 or not order_id:
-        return None
+    sub, awarded, created_new_sub = db.apply_referral_signup_bonus(
+        invited_uid, referrer_uid, REFERRAL_BONUS_DAYS,
+        fallback_plan_id="trial", fallback_devices=1,
+    )
+    if not awarded or not sub:
+        return False
+
+    lang = db.get_lang(referrer_uid)
     try:
-        order = db.get_order(int(order_id))
-    except (TypeError, ValueError):
-        return None
-    if not order:
-        return None
-    try:
-        same_user = int(order["user_id"]) == int(uid)
-    except (KeyError, IndexError, TypeError, ValueError):
-        same_user = False
-    try:
-        same_plan = str(order["plan_id"]) == plan_id
-        status = order["status"]
-        paid_at = order["paid_at"]
-    except (KeyError, IndexError, TypeError):
-        return None
-    if not same_user or not same_plan or status not in ("paid", "issued") or not paid_at:
-        return None
-    return sub
+        if not remnawave.enabled():
+            raise RuntimeError("Remnawave is not configured; referral subscription cannot be synchronized")
+        # Existing active tier/device count are retained; no active subscription creates a 5-day Basic trial row.
+        sub = await _panel_provision(referrer_uid, sub)
+        url = str(db.row_get(sub, "key_text") or "").strip()
+        if not url:
+            raise RuntimeError("Remnawave не вернула subscriptionUrl для реферального бонуса")
+    except Exception as e:  # noqa: BLE001 — бонус в БД уже начислен; панель надо дозавершить вручную
+        log.exception("referral signup provisioning failed for inviter %s", referrer_uid)
+        await notify_admins(
+            bot,
+            f"⚠️ Реферальные +{REFERRAL_BONUS_DAYS} дней начислены в SQLite, но Remnawave не синхронизировалась "
+            f"для пользователя {screens.user_tag(db.get_user(referrer_uid))} (id <code>{referrer_uid}</code>): "
+            f"{escape(str(e))}",
+        )
+        await safe_send(bot, referrer_uid, texts.t(
+            lang, "referral_signup_sync_failed", days=REFERRAL_BONUS_DAYS,
+            dd=texts.days_word(lang, REFERRAL_BONUS_DAYS),
+        ))
+        return True
+
+    template = "referral_signup_bonus_new" if created_new_sub else "referral_signup_bonus_existing"
+    await safe_send(bot, referrer_uid, texts.t(
+        lang, template, days=REFERRAL_BONUS_DAYS,
+        dd=texts.days_word(lang, REFERRAL_BONUS_DAYS),
+        expires=screens.fmt_date(sub["expires_at"]), url=escape(url),
+    ))
+    return True
 
 
 async def _referral_bonus(bot: Bot, uid: int, order_id: int | None, plan_id: str) -> None:
-    """Award referral days only after a real paid plan purchase is issued.
-
-    The invitee gets their one-time bonus; the inviter gets +5 only while holding an active
-    paid Basic/Premium subscription. Missing, trial, legacy or free-grant rows are never created
-    or extended; the existing admin fallback is retained for ineligible inviters.
-    """
+    """Award the invited friend +3 days only after their first real paid plan purchase is issued."""
     if not order_id:
         return
     purchase = db.get_order(order_id)
@@ -604,41 +621,19 @@ async def _referral_bonus(bot: Bot, uid: int, order_id: int | None, plan_id: str
     if not (u and u["ref_by"] and u["ref_by"] != uid):
         return
     lang = db.get_lang(uid)
-    # 1) приглашённому — один раз после первой реальной покупки по реферальной ссылке.
     if REFERRAL_INVITEE_BONUS_DAYS > 0 and not db.kv_get(f"ref_invitee:{uid}") and db.get_active_sub(uid):
         db.add_days(uid, REFERRAL_INVITEE_BONUS_DAYS)
         db.kv_set(f"ref_invitee:{uid}", db.iso(db.utcnow()))
         sub = db.get_active_sub(uid)
         try:
             if remnawave.enabled():
-                # Full provisioning also creates a missing panel user and sets the purchased tier's squad.
+                # Provisioning also ensures the purchased tier's squad and HWID remain in sync.
                 await _panel_provision(uid, sub)
         except Exception as e:  # noqa: BLE001
             log.warning("invitee referral subscription sync: %s", e)
         await safe_send(bot, uid, texts.t(lang, "ref_invitee_bonus", days=REFERRAL_INVITEE_BONUS_DAYS,
                                          dd=texts.days_word(lang, REFERRAL_INVITEE_BONUS_DAYS),
                                          expires=screens.fmt_date(sub["expires_at"])))
-    # 2) пригласившему — только за фактически оплаченную подписку друга и при активном платном сроке.
-    if REFERRAL_BONUS_DAYS <= 0:
-        return
-    referrer_uid = int(u["ref_by"])
-    ref_sub = _active_paid_sub(referrer_uid)
-    if ref_sub:
-        db.add_days(referrer_uid, REFERRAL_BONUS_DAYS)
-        ref_sub = db.get_active_sub(referrer_uid)  # may expire between eligibility check and update
-    if ref_sub:
-        try:
-            if remnawave.enabled():
-                # Local subscription tariff determines Basic vs LTE; provisioning cannot create a new sub.
-                await _panel_provision(referrer_uid, ref_sub)
-        except Exception as e:  # noqa: BLE001
-            log.warning("referrer subscription sync: %s", e)
-        lang = db.get_lang(referrer_uid)
-        await safe_send(bot, referrer_uid, texts.t(lang, "referral_bonus", expires=screens.fmt_date(ref_sub["expires_at"])))
-    else:
-        await notify_admins(bot, f"👥 Реферальный бонус: {screens.user_tag(db.get_user(referrer_uid))} "
-                                 f"(id <code>{referrer_uid}</code>) привёл платящего клиента, но у пригласившего "
-                                 f"нет активной платной подписки — начислите при желании: /grant {referrer_uid} {plan_id}")
 
 
 def schedule(coro) -> None:

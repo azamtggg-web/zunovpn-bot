@@ -94,6 +94,23 @@ class RemnawaveClientTests(unittest.IsolatedAsyncioTestCase):
             "description": "tg:123",
         })
 
+    async def test_hwid_limit_is_required_and_never_null_zero_or_unlimited(self):
+        for invalid in (None, 0, -1):
+            with self.subTest(create_limit=invalid):
+                with self.assertRaises(remnawave.RemnawaveError):
+                    await self.client.create_user(
+                        username="tg_invalid", expire_at="2026-12-31T12:00:00Z",
+                        traffic_limit_bytes=0, hwid_device_limit=invalid, telegram_id=123,
+                        active_internal_squads=["squad-uuid-test"],
+                    )
+            with self.subTest(update_limit=invalid):
+                with self.assertRaises(remnawave.RemnawaveError):
+                    await self.client.update_user(9, {"hwidDeviceLimit": invalid})
+
+        with self.assertRaises(remnawave.RemnawaveError):
+            await self.client.update_user(9, {"trafficLimitBytes": 0})
+        self.assertEqual(FakeSession.requests, [])
+
     def test_plan_to_squad_mapping(self):
         for plan_id in ("b30", "b60", "b90"):
             self.assertEqual(

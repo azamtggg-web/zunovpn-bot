@@ -33,6 +33,8 @@ def user_tag(user_row) -> str:
 
 
 def plan_title(plan_id: str, lang: str) -> str:
+    if str(plan_id).lower() == "trial":
+        return "Базовая · бонус" if lang == "ru" else "Basic · bonus"
     p = PLAN_BY_ID.get(plan_id)
     if p:
         return PLAN_TITLE_EN.get(p.id, p.title) if lang != "ru" else p.title
@@ -158,8 +160,7 @@ def tier_screen(lang: str, tier_id: str) -> str:
     else:
         lines += [t(lang, f"{k}_feat1"), t(lang, f"{k}_feat2", gb=tier.data_limit_gb), t(lang, f"{k}_feat3")]
     lines.append(t(lang, "tier_devices", dev=tier.devices))
-    if tier_id == "premium":
-        lines.append(t(lang, "tier_devices_addon", max=DEVICES_MAX))
+    lines.append(t(lang, "tier_devices_addon", max=DEVICES_MAX, price=kb.money(DEVICE_ADDON_PRICE)))
     lines += ["", t(lang, "tier_choose")]
     return "\n".join(lines)
 
@@ -170,10 +171,10 @@ def plan_screen(lang: str, plan_id: str) -> str:
 
 def _plan_screen_raw(lang: str, plan_id: str) -> str:
     if plan_id == DEVICE_ADDON_ID:
-        return (f"📱 <b>{'+1 устройство Premium' if lang == 'ru' else '+1 Premium device'}</b>\n\n"
+        return (f"📱 <b>{'+1 устройство Basic/Premium' if lang == 'ru' else '+1 Basic/Premium device'}</b>\n\n"
                 f"💰 Стоимость: <b>{kb.money(DEVICE_ADDON_PRICE)}</b>\n\n" +
-                ("Доступно только при активной подписке Premium. Ключ останется прежним — увеличится лимит устройств." if lang == "ru"
-                 else "Available with an active Premium subscription only. Your key stays the same; the device limit increases.") + "\n\n" +
+                ("Доступно при активной подписке Basic или Premium. Ссылка останется прежней — увеличится лимит устройств." if lang == "ru"
+                 else "Available with an active Basic or Premium subscription. Your link stays the same; the device limit increases.") + "\n\n" +
                 ("Нажмите «Оплатить» — откроется страница оплаты." if lang == "ru"
                  else "Tap “Pay” to open the payment page."))
     p = PLAN_BY_ID[plan_id]
@@ -221,7 +222,7 @@ def my_screen(uid: int, lang: str) -> str:
 
 
 def devices_screen(uid: int, lang: str) -> str | None:
-    """None — если активной подписки нет; add-on карточка — только для Premium."""
+    """None — если активной подписки нет; add-on карточка — для активных Basic и Premium."""
     sub = db.get_active_sub(uid)
     if not sub:
         return None

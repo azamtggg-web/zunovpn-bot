@@ -72,7 +72,7 @@ async def send_orders(bot: Bot, chat_id: int) -> None:
         return await bot.send_message(chat_id, "✅ Заказов в работе нет.")
     await bot.send_message(chat_id, f"🛒 <b>Заказов в работе: {len(rows)}</b>")
     for o in rows:
-        prefix = "💰 Оплачен (RollyPay), ждёт ключа" if o["status"] == "paid" else "⏳ Ждёт подтверждения оплаты"
+        prefix = "💰 Оплачен, автовыдача ожидает повтора/настройки" if o["status"] == "paid" else "⏳ Ждёт подтверждения оплаты"
         await bot.send_message(chat_id, f"{prefix}\n" + service.order_brief(o),
                                reply_markup=kb.admin_order(o), disable_web_page_preview=True)
 
@@ -92,36 +92,28 @@ async def cb_orders(cb: CallbackQuery, bot: Bot):
 
 async def start_key_issue(bot: Bot, msg: Message, state: FSMContext, order_id: int | None, uid: int,
                           plan_id: str) -> None:
-    """Для обычного тарифа — просим ключ; для докупки устройства — начисляем сразу (ключ не нужен)."""
+    """Всегда создавать/обновлять подписчика в Remnawave; ручной ввод ключа не используется."""
     u = db.get_user(uid)
-    plan = PLAN_BY_ID.get(plan_id)
     admin_id = msg.from_user.id if msg.from_user else 0
     if plan_id == DEVICE_ADDON_ID:
         synced = await service.grant_device(bot, uid, order_id, admin_id)
         if not synced:
-            return await msg.answer(f"⚠️ Оплата/выдача доп. устройства для {screens.user_tag(u)} "
-                                    f"(id <code>{uid}</code>) требует проверки: панель не подтвердила обновление. "
-                                    f"Заказ остаётся в работе, если он был оформлен.")
+            return await msg.answer(f"⚠️ Доп. устройство для {screens.user_tag(u)} (id <code>{uid}</code>) "
+                                    f"не подтверждено панелью. Заказ оставлен для автоматического повтора/проверки.")
         return await msg.answer(f"📱 +1 устройство начислено: {screens.user_tag(u)} (id <code>{uid}</code>).")
-    if remnawave.enabled():
-        # автовыдача: пользователь в панели Remnawave создаётся сам, ключ уходит клиенту сразу
-        try:
-            await service.issue_key(bot, uid=uid, plan_id=plan_id, order_id=order_id,
-                                    key_text=None, key_file_id=None, admin_id=admin_id)
-        except Exception as e:  # noqa: BLE001
-            log.exception("auto issue failed")
-            await msg.answer(f"⚠️ Автовыдача не удалась ({e}). Можно ввести ключ вручную — пришлите его сообщением.")
-        else:
-            sub = db.get_active_sub(uid)
-            return await msg.answer(f"✅ Ключ выдан автоматически: {screens.user_tag(u)} → "
-                                    f"до {screens.fmt_date(sub['expires_at'])}"
-                                    f"{f', заказ #{order_id} закрыт' if order_id else ''}.\n"
-                                    f"👤 Пользователь панели: <code>{remnawave.username_for(uid)}</code>")
-    await state.set_state(AdminStates.waiting_key)
-    await state.update_data(order_id=order_id, user_id=uid, plan_id=plan_id)
-    who = f"{screens.user_tag(u)} (id <code>{uid}</code>)"
-    await msg.answer(texts.ASK_KEY.format(who=who, plan=plan.title if plan else plan_id),
-                     disable_web_page_preview=True)
+
+    try:
+        await service.issue_key(bot, uid=uid, plan_id=plan_id, order_id=order_id,
+                                key_text=None, key_file_id=None, admin_id=admin_id)
+    except Exception as e:  # noqa: BLE001
+        log.exception("automatic Remnawave issue failed")
+        return await msg.answer(f"⚠️ Автовыдача через Remnawave не завершилась ({e}). "
+                                "Ручная отправка ключа отключена; после настройки API повторите автоматическую выдачу.")
+    sub = db.get_active_sub(uid)
+    return await msg.answer(f"✅ Подписка создана/обновлена и ссылка отправлена автоматически: "
+                            f"{screens.user_tag(u)} → до {screens.fmt_date(sub['expires_at'])}"
+                            f"{f', заказ #{order_id} закрыт' if order_id else ''}.\n"
+                            f"👤 Пользователь панели: <code>{remnawave.username_for(uid)}</code>")
 
 
 @router.callback_query(F.data.startswith("adm:ok:"))
@@ -137,7 +129,7 @@ async def cb_ok(cb: CallbackQuery, state: FSMContext, bot: Bot):
     db.set_order_status(oid, "paid", cb.from_user.id)
     await service.safe_send(bot, order["user_id"], texts.t(db.get_lang(order["user_id"]), "paid_wait_key", oid=oid))
     await cb.message.edit_reply_markup(reply_markup=None)
-    await cb.message.answer(f"✅ Заказ #{oid}: оплата подтверждена. Теперь выдайте ключ.",
+    await cb.message.answer(f"✅ Заказ #{oid}: оплата подтверждена. Бот автоматически создаёт подписку в Remnawave.",
                             reply_markup=kb.admin_order(db.get_order(oid)))
     await start_key_issue(bot, cb.message, state, oid, order["user_id"], order["plan_id"])
     await cb.answer()
@@ -176,7 +168,7 @@ async def cb_key(cb: CallbackQuery, state: FSMContext, bot: Bot):
     await cb.answer()
 
 
-# ── получение ключа от админа ──
+# ── совместимость со старым FSM-состоянием: содержимое сообщения игнорируем, выдача только через Remnawave ──
 @router.message(StateFilter(AdminStates.waiting_key), IsAdmin(), Command("cancel"))
 async def key_cancel(m: Message, state: FSMContext):
     await state.clear()
@@ -186,28 +178,12 @@ async def key_cancel(m: Message, state: FSMContext):
 @router.message(StateFilter(AdminStates.waiting_key), IsAdmin())
 async def key_got(m: Message, state: FSMContext, bot: Bot):
     data = await state.get_data()
-    key_text = None
-    key_file_id = None
-    if m.document:
-        key_file_id = m.document.file_id
-    elif m.text and not m.text.startswith("/"):
-        key_text = m.text.strip()
-    else:
-        return await m.answer("Пришлите ключ текстом или файлом. /cancel — отмена.")
-
-    plan_id = data["plan_id"]
-    uid = data["user_id"]
-    order_id = data.get("order_id")
-    try:
-        await service.issue_key(bot, uid=uid, plan_id=plan_id, order_id=order_id,
-                                key_text=key_text, key_file_id=key_file_id, admin_id=m.from_user.id)
-    except Exception as e:  # noqa: BLE001
-        log.exception("issue_key failed")
-        return await m.answer(f"⚠️ Не удалось выдать ключ: {e}. Попробуйте ещё раз или /cancel")
     await state.clear()
-    sub = db.get_active_sub(uid)
-    await m.answer(f"✅ Ключ выдан: {screens.user_tag(db.get_user(uid))} → до {screens.fmt_date(sub['expires_at'])}"
-                   f"{f', заказ #{order_id} закрыт' if order_id else ''}.")
+    uid = _int(data.get("user_id"))
+    plan_id = data.get("plan_id")
+    if uid is None or not plan_id:
+        return await m.answer("⚠️ Старое состояние выдачи устарело. Откройте /orders и повторите автовыдачу.")
+    await start_key_issue(bot, m, state, data.get("order_id"), uid, str(plan_id))
 
 
 # ── ручная выдача доступа (тест / подарок) ──

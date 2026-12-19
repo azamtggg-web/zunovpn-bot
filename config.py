@@ -75,8 +75,8 @@ CABINET_URL = _env("CABINET_URL")             # личный кабинет (н�
 SUPPORT_CONTACT = _env("SUPPORT_CONTACT")  # не используется в текстах: поддержка — внутри бота
 SUPPORT_HOURS = _env("SUPPORT_HOURS", "10:00–23:00 (МСК)")
 DEVICES_DEFAULT = 1                 # fallback tariff/device count is Basic; known Premium plans define 3
-DEVICES_MAX = 5                    # фиксированный максимум Premium с доп. слотами
-DEVICE_ADDON_PRICE = 49            # фиксированная цена за +1 устройство Premium
+DEVICES_MAX = 5                    # максимум устройств для Basic и Premium с доп. слотами
+DEVICE_ADDON_PRICE = 49            # фиксированная цена за +1 устройство на Basic/Premium
 DEVICE_ADDON_ID = "dev1"                                      # служебный «тариф» для докупки устройства
 CURRENCY = "₽"
 LANG_DEFAULT = _env("LANG_DEFAULT", "ru")
@@ -122,9 +122,8 @@ PAYMENT_DETAILS = _env("PAYMENT_DETAILS", "карта 0000 0000 0000 0000, по�
 # ── Прочее ──
 REMIND_DAYS_BEFORE = int(_env("REMIND_DAYS_BEFORE", "3"))
 DISPLAY_TZ = _env("DISPLAY_TZ", "Europe/Moscow")
-REFERRAL_BONUS_DAYS = 5   # фиксированный бонус за реальную покупку приглашённого друга
-# Двусторонняя рефералка: пригласившему +REFERRAL_BONUS_DAYS за каждую покупку друга,
-# приглашённому — +REFERRAL_INVITEE_BONUS_DAYS к его первой оплаченной подписке (0 — выключить)
+REFERRAL_BONUS_DAYS = 5   # пригласившему — один раз сразу при первом /start нового пользователя по ссылке
+# Приглашённому — +REFERRAL_INVITEE_BONUS_DAYS к первой оплаченной подписке (0 — выключить)
 REFERRAL_INVITEE_BONUS_DAYS = int(_env("REFERRAL_INVITEE_BONUS_DAYS", "3"))
 
 # ── Промокоды (бонусные дни к подписке; цена заказа не меняется) ──
@@ -181,9 +180,9 @@ TIER_BY_PLAN = {p.id: TIERS[p.tier] for p in PLANS if p.tier}
 
 
 def plan_allows_device_addons(plan_id: str) -> bool:
-    """Дополнительные слоты можно покупать только на Premium."""
+    """Дополнительные слоты доступны на обоих платных тарифах: Basic и Premium."""
     tier = TIER_BY_PLAN.get(str(plan_id))
-    return bool(tier and tier.id == "premium")
+    return bool(tier and tier.id in {"basic", "premium"})
 
 
 def plan_devices(plan_id: str) -> int:
@@ -193,7 +192,7 @@ def plan_devices(plan_id: str) -> int:
 
 
 def plan_device_limit(plan_id: str, stored_devices: int | None = None) -> int:
-    """Нормализованный лимит: Basic жёстко 1; Premium от 3 до 5 с учётом add-on."""
+    """Нормализованный лимит: Basic 1–5, Premium 3–5; неизвестные/legacy IDs → Basic 1."""
     base = plan_devices(plan_id)
     if not plan_allows_device_addons(plan_id):
         return base
@@ -202,8 +201,9 @@ def plan_device_limit(plan_id: str, stored_devices: int | None = None) -> int:
 
 
 def plan_data_limit_gb(plan_id: str) -> int:
-    """Лимит трафика тарифа в ГБ на весь срок (0 — безлимит).
-    «Базовая»: 20 ГБ за каждый месяц подписки (30 дн. — 20, 60 дн. — 40, 90 дн. — 60)."""
+    """Лимит трафика в ГБ (0 — безлимит); короткий бесплатный Basic/trial получает 20 ГБ."""
+    if str(plan_id).strip().lower() == "trial":
+        return 20
     p = PLAN_BY_ID.get(plan_id)
     if not p:
         return 0
