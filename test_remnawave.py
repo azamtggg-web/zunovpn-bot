@@ -47,7 +47,7 @@ class RemnawaveClientTests(unittest.IsolatedAsyncioTestCase):
         FakeSession.requests = []
         FakeSession.responses = []
         self.client = remnawave.Remnawave(
-            "https://panel.dhost.cfd", "test-only-token", "squad-uuid-test"
+            "https://panel.dhost.cfd", "test-only-token"
         )
         self.patch_client = patch("remnawave.aiohttp.ClientSession", FakeSession)
         self.patch_client.start()
@@ -75,6 +75,7 @@ class RemnawaveClientTests(unittest.IsolatedAsyncioTestCase):
             traffic_limit_bytes=20 * 1024**3,
             hwid_device_limit=1,
             telegram_id=123,
+            active_internal_squads=["squad-uuid-test"],
             description="tg:123",
         )
 
@@ -92,6 +93,23 @@ class RemnawaveClientTests(unittest.IsolatedAsyncioTestCase):
             "activeInternalSquads": ["squad-uuid-test"],
             "description": "tg:123",
         })
+
+    def test_plan_to_squad_mapping(self):
+        for plan_id in ("b30", "b60", "b90"):
+            self.assertEqual(
+                remnawave.squad_uuid_for_plan(plan_id),
+                remnawave.REMNAWAVE_BASIC_SQUAD_UUID,
+            )
+        for plan_id in ("p30", "p60", "p90"):
+            self.assertEqual(
+                remnawave.squad_uuid_for_plan(plan_id),
+                remnawave.REMNAWAVE_LTE_SQUAD_UUID,
+            )
+        for plan_id in ("trial", "legacy-plan", "", None):
+            self.assertEqual(
+                remnawave.squad_uuid_for_plan(plan_id),
+                remnawave.REMNAWAVE_BASIC_SQUAD_UUID,
+            )
 
     async def test_extend_patch_delete_paths_and_204(self):
         FakeSession.responses = [

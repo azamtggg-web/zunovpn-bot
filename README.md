@@ -89,22 +89,33 @@ WantedBy=multi-user.target
 
 ## Remnawave API v3
 
-Автовыдача использует Remnawave API v3: поиск по username `tg_<telegram_id>`, создание в `Default-Squad`,
-продление через `POST /api/users/{userId}/actions/extend`, обновление лимитов и устройств через `PATCH /api/users`.
-Клиенту отправляется `subscriptionUrl`, которую возвращает панель (домен подписок задаётся в Remnawave, например
-`https://sub.dhost.cfd/...`). При первом открытии действующей старой подписки бот переносит пользователя в Remnawave
-и заменяет сохранённую ссылку; база SQLite/Hugging Face и её схема не меняются.
+Автовыдача использует Remnawave API v3: поиск по username `tg_<telegram_id>`, продление через
+`POST /api/users/{userId}/actions/extend`, обновление лимитов, устройств и внутреннего сквада через
+`PATCH /api/users`. Для каждого тарифа в `activeInternalSquads` выставляется ровно один UUID:
 
-В Render → сервис → **Environment** добавьте:
+| Планы бота | Внутренний сквад | UUID |
+|---|---|---|
+| `b30`, `b60`, `b90` (Базовая / Basic) | `Tariff-Basic` | `71da428d-5a19-420a-8741-95e9e8b5c2e4` |
+| `p30`, `p60`, `p90` (Premium / LTE) | `Tariff-LTE` | `ce7b2ba1-1b84-4fb5-ae11-5110279e111c` |
 
-| Переменная | Значение |
+Правило применяется и при `POST /api/users`, и при каждом `PATCH /api/users`, включая продление, смену тарифа,
+обновление устройств и реферальные бонусы (+5 пригласившему, +3 приглашённому). Если локальная активная подписка
+есть, а пользователя в панели нет, общий provisioning создаёт его с UUID по plan ID. Так действующие и старые
+пользователи также приводятся к скваду текущего тарифа. Клиенту отправляется `subscriptionUrl`, возвращённая
+панелью; база SQLite / Hugging Face и её схема не меняются.
+
+UUID можно переопределить в Render → сервис → **Environment** (или в `.env` локально):
+
+| Переменная | Значение по умолчанию |
 |---|---|
 | `REMNAWAVE_URL` | `https://panel.dhost.cfd` |
-| `REMNAWAVE_API_TOKEN` | API-токен из Remnawave (только в Environment, не в GitHub) |
-| `REMNAWAVE_SQUAD_UUID` | UUID внутреннего сквада `Default-Squad` |
+| `REMNAWAVE_API_TOKEN` | API-токен из Remnawave (хранить только в Environment, не в GitHub) |
+| `REMNAWAVE_BASIC_SQUAD_UUID` | `71da428d-5a19-420a-8741-95e9e8b5c2e4` |
+| `REMNAWAVE_LTE_SQUAD_UUID` | `ce7b2ba1-1b84-4fb5-ae11-5110279e111c` |
 
-После сохранения Render перезапустит/пересоберёт сервис. Если API-токен или UUID сквада не заданы, бот оставит
-автовыдачу выключенной и направит заказ на ручную обработку.
+В `config.py` уже заданы оба UUID по умолчанию, поэтому для этой привязки достаточно текущего API-токена.
+Для `trial` и неизвестных/старых plan ID применяется `Tariff-Basic`; отдельная выдача пробного периода в этом
+репозитории не реализована.
 
 ## Настройка
 

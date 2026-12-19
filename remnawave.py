@@ -9,7 +9,13 @@ from urllib.parse import quote
 
 import aiohttp
 
-from config import REMNAWAVE_API_TOKEN, REMNAWAVE_SQUAD_UUID, REMNAWAVE_URL
+from config import (
+    PLAN_BY_ID,
+    REMNAWAVE_API_TOKEN,
+    REMNAWAVE_BASIC_SQUAD_UUID,
+    REMNAWAVE_LTE_SQUAD_UUID,
+    REMNAWAVE_URL,
+)
 
 log = logging.getLogger("remnawave")
 
@@ -19,8 +25,20 @@ class RemnawaveError(RuntimeError):
 
 
 def enabled() -> bool:
-    """Автовыдача включена только при наличии URL, API-токена и UUID сквада."""
-    return bool(REMNAWAVE_URL and REMNAWAVE_API_TOKEN and REMNAWAVE_SQUAD_UUID)
+    """Автовыдача включена при наличии URL, API-токена и обоих UUID сквадов."""
+    return bool(REMNAWAVE_URL and REMNAWAVE_API_TOKEN
+                and REMNAWAVE_BASIC_SQUAD_UUID and REMNAWAVE_LTE_SQUAD_UUID)
+
+
+def squad_uuid_for_plan(plan_id: str | None) -> str:
+    """Выбрать сквад: paid Premium → LTE; Basic, trial и старые/неизвестные тарифы → Basic."""
+    normalized = str(plan_id or "").strip().lower()
+    if normalized == "trial":
+        return REMNAWAVE_BASIC_SQUAD_UUID
+    plan = PLAN_BY_ID.get(normalized)
+    if plan and plan.tier == "premium":
+        return REMNAWAVE_LTE_SQUAD_UUID
+    return REMNAWAVE_BASIC_SQUAD_UUID
 
 
 def username_for(uid: int) -> str:
@@ -37,11 +55,9 @@ def as_utc_iso(value: str | datetime) -> str:
 
 
 class Remnawave:
-    def __init__(self, base_url: str = REMNAWAVE_URL, token: str = REMNAWAVE_API_TOKEN,
-                 squad_uuid: str = REMNAWAVE_SQUAD_UUID):
+    def __init__(self, base_url: str = REMNAWAVE_URL, token: str = REMNAWAVE_API_TOKEN):
         self.base = (base_url or "").rstrip("/")
         self.token = (token or "").strip()
-        self.squad_uuid = (squad_uuid or "").strip()
 
     async def _request(self, method: str, path: str, *, json_body=None, params=None,
                        allow_404: bool = False):
@@ -83,9 +99,11 @@ class Remnawave:
 
     async def create_user(self, *, username: str, expire_at: str | datetime,
                           traffic_limit_bytes: int, hwid_device_limit: int,
-                          telegram_id: int, description: str | None = None) -> dict:
-        if not self.squad_uuid:
-            raise RemnawaveError("REMNAWAVE_SQUAD_UUID не задан")
+                          telegram_id: int, active_internal_squads: list[str],
+                          description: str | None = None) -> dict:
+        squad_ids = [str(value).strip() for value in active_internal_squads if str(value).strip()]
+        if not squad_ids:
+            raise RemnawaveError("active_internal_squads должен содержать UUID сквада")
         payload = {
             "username": str(username),
             "status": "ACTIVE",
@@ -94,7 +112,7 @@ class Remnawave:
             "trafficLimitStrategy": "NO_RESET",
             "hwidDeviceLimit": int(hwid_device_limit),
             "telegramId": int(telegram_id),
-            "activeInternalSquads": [self.squad_uuid],
+            "activeInternalSquads": squad_ids,
         }
         if description:
             payload["description"] = str(description)
@@ -153,18 +171,3 @@ def client() -> Remnawave:
     if _client is None:
         _client = Remnawave()
     return _client
-
-
-async def sync_expire(uid: int, expires_at_iso: str) -> bool:
-    """Синхронизировать в панели точную дату после реферального бонуса/изменения срока."""
-    if not enabled():
-        return False
-    username = username_for(uid)
-    user = await client().get_user(username)
-    if not user:
-        return False
-    user_id = user.get("id")
-    if user_id is None:
-        raise RemnawaveError(f"у пользователя {username} отсутствует числовой id")
-    await client().update_user(int(user_id), {"expireAt": as_utc_iso(expires_at_iso)})
-    return True

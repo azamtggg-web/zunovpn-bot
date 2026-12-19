@@ -10,7 +10,8 @@ from datetime import timedelta
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 os.environ["ZUNO_DB_PATH"] = "/tmp/svc_test.db"
 os.environ["REMNAWAVE_API_TOKEN"] = ""      # панель выключена — ключи «выдаются» вручную
-os.environ["REMNAWAVE_SQUAD_UUID"] = ""
+os.environ["REMNAWAVE_BASIC_SQUAD_UUID"] = ""
+os.environ["REMNAWAVE_LTE_SQUAD_UUID"] = ""
 os.environ["PROMO_ENABLED"] = "1"
 os.environ["REFERRAL_BONUS_DAYS"] = "5"
 os.environ["REFERRAL_INVITEE_BONUS_DAYS"] = "3"
@@ -171,7 +172,8 @@ async def main() -> None:
                 "id": 17, "username": "tg_5000000003", "status": "ACTIVE",
                 "trafficLimitBytes": 0, "trafficLimitStrategy": "NO_RESET", "hwidDeviceLimit": 3,
                 "telegramId": 5000000003, "subscriptionUrl": "https://sub.dhost.cfd/tg/abc",
-                "activeInternalSquads": [], "vlessUuid": "11111111-2222-3333-4444-555555555555",
+                "activeInternalSquads": ["old-squad", "extra-squad"],
+                "vlessUuid": "11111111-2222-3333-4444-555555555555",
             }
             self.extended = []
             self.patches = []
@@ -201,7 +203,8 @@ async def main() -> None:
 
     remnawave.REMNAWAVE_URL = "https://panel.test"
     remnawave.REMNAWAVE_API_TOKEN = "test-token"
-    remnawave.REMNAWAVE_SQUAD_UUID = "11111111-2222-3333-4444-555555555555"
+    remnawave.REMNAWAVE_BASIC_SQUAD_UUID = "basic-squad-test"
+    remnawave.REMNAWAVE_LTE_SQUAD_UUID = "lte-squad-test"
 
     # Автовыдача после частичного сбоя: подписка уже сохранена локально, повтор не продлевает её второй раз.
     class RetryPanel:
@@ -209,6 +212,7 @@ async def main() -> None:
             self.username, self.uid = username, uid
             self.user = None
             self.created = 0
+            self.create_fields = None
             self.extended = []
             self.patches = []
             self.resets = 0
@@ -219,9 +223,10 @@ async def main() -> None:
 
         async def create_user(self, **fields):
             self.created += 1
+            self.create_fields = dict(fields)
             self.user = {
                 "id": 31, "username": fields["username"], "status": "ACTIVE",
-                "telegramId": self.uid, "activeInternalSquads": [],
+                "telegramId": self.uid, "activeInternalSquads": fields["active_internal_squads"],
                 "subscriptionUrl": "https://sub.dhost.cfd/retry-client",
             }
             # API создал пользователя, но первый ответ потерял subscriptionUrl.
@@ -249,6 +254,7 @@ async def main() -> None:
     first_expiry = first_sub["expires_at"]
     assert db.get_order(retry_order)["status"] == "paid"
     assert first_sub["order_id"] == retry_order
+    assert retry_panel.create_fields["active_internal_squads"] == [remnawave.REMNAWAVE_BASIC_SQUAD_UUID]
     # Позже приходит следующая покупка: retry старого вебхука всё равно не должен начислить дни повторно.
     later_order = db.create_order(retry_uid, "b30", 69, via="rollypay")
     assert await service.on_payment_paid(bot, later_order, "later-payment")
@@ -259,6 +265,8 @@ async def main() -> None:
     assert db.get_active_sub(retry_uid)["expires_at"] == later_expiry
     assert retry_panel.created == 1 and retry_panel.extended == [(31, 30)] and retry_panel.resets == 1
     assert len(retry_panel.patches) == 2
+    assert all(p["activeInternalSquads"] == [remnawave.REMNAWAVE_BASIC_SQUAD_UUID]
+               for p in retry_panel.patches)
     print("9) retry после частичного сбоя и следующей покупки: срок не продлён повторно ✅")
 
     # Доп. устройство тоже не начисляется повторно, если первый запрос панели завершился ошибкой.
@@ -267,7 +275,7 @@ async def main() -> None:
             self.user = {
                 "id": 41, "username": username, "status": "ACTIVE", "telegramId": uid,
                 "trafficLimitBytes": 20 * config.GB, "trafficLimitStrategy": "NO_RESET",
-                "hwidDeviceLimit": 1, "activeInternalSquads": [remnawave.REMNAWAVE_SQUAD_UUID],
+                "hwidDeviceLimit": 1, "activeInternalSquads": ["old-squad"],
                 "subscriptionUrl": "https://sub.dhost.cfd/device-client",
             }
             self.updates = 0
@@ -296,6 +304,7 @@ async def main() -> None:
     assert db.get_active_sub(device_uid)["devices"] == 2
     assert db.get_order(device_order)["status"] == "issued"
     assert device_panel.updates == 2
+    assert device_panel.user["activeInternalSquads"] == [remnawave.REMNAWAVE_BASIC_SQUAD_UUID]
     print("10) повтор синхронизации доп. устройства: начисление ровно один раз ✅")
 
     fake_panel = FakePanel()
@@ -314,7 +323,8 @@ async def main() -> None:
     assert fake_panel.extended == [(17, 30)]
     assert fake_panel.patches[-1]["hwidDeviceLimit"] == 3
     assert fake_panel.patches[-1]["trafficLimitBytes"] == 0
-    assert fake_panel.patches[-1]["activeInternalSquads"] == [remnawave.REMNAWAVE_SQUAD_UUID]
+    assert fake_panel.patches[-1]["activeInternalSquads"] == [remnawave.REMNAWAVE_LTE_SQUAD_UUID]
+    assert fake_panel.user["activeInternalSquads"] == [remnawave.REMNAWAVE_LTE_SQUAD_UUID]
     # Уже существующий Premium получает DE-ссылку при нажатии «Мой ключ»/refresh_key.
     db.set_sub_hy2_de(prem, None)
     await service.refresh_key(prem)
@@ -324,6 +334,8 @@ async def main() -> None:
     assert db.row_get(db.get_active_sub(prem), "hy2_text_de") is None
     assert fake_panel.patches[-1]["hwidDeviceLimit"] == 1
     assert fake_panel.patches[-1]["trafficLimitBytes"] == 20 * config.GB
+    assert fake_panel.patches[-1]["activeInternalSquads"] == [remnawave.REMNAWAVE_BASIC_SQUAD_UUID]
+    assert fake_panel.user["activeInternalSquads"] == [remnawave.REMNAWAVE_BASIC_SQUAD_UUID]
     assert fake_panel.resets == 1
     assert fake_panel.extended[-1] == (17, 30)
     config.HYSTERIA2_HOST = config.HYSTERIA2_DE_HOST = ""
@@ -360,8 +372,154 @@ async def main() -> None:
     assert new_panel.created["telegram_id"] == new_uid
     assert new_panel.created["traffic_limit_bytes"] == 40 * config.GB
     assert new_panel.created["hwid_device_limit"] == 1
+    assert new_panel.created["active_internal_squads"] == [remnawave.REMNAWAVE_BASIC_SQUAD_UUID]
     assert new_panel.created["description"] == f"tg:{new_uid}"
     print("12) создание Basic-пользователя и сохранение subscriptionUrl ✅")
+
+    # ── 13) Trial / legacy and referral bonuses always reconcile one correct internal squad ──
+    class ReferralPanel:
+        def __init__(self):
+            self.users = {}
+            self.created = []
+            self.patches = []
+            self.next_id = 200
+
+        def add_user(self, uid, squads):
+            self.next_id += 1
+            username = remnawave.username_for(uid)
+            user = {
+                "id": self.next_id, "username": username, "status": "ACTIVE",
+                "telegramId": uid, "activeInternalSquads": list(squads),
+                "subscriptionUrl": f"https://sub.test/{username}",
+                "vlessUuid": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+            }
+            self.users[username] = user
+            return user
+
+        async def get_user(self, username):
+            user = self.users.get(username)
+            return dict(user) if user else None
+
+        async def create_user(self, **fields):
+            self.created.append(dict(fields))
+            self.next_id += 1
+            user = {
+                "id": self.next_id, "username": fields["username"], "status": "ACTIVE",
+                "telegramId": fields["telegram_id"],
+                "activeInternalSquads": list(fields["active_internal_squads"]),
+                "subscriptionUrl": f"https://sub.test/{fields['username']}",
+                "vlessUuid": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+            }
+            self.users[user["username"]] = user
+            return dict(user)
+
+        async def update_user(self, user_id, fields):
+            for user in self.users.values():
+                if user["id"] == user_id:
+                    self.patches.append(dict(fields))
+                    user.update(fields)
+                    return dict(user)
+            raise AssertionError(f"unknown test panel user id: {user_id}")
+
+        async def extend_user(self, user_id, days):
+            raise AssertionError("referral date sync must PATCH the SQLite expiry, not extend twice")
+
+        async def reset_traffic(self, user_id):
+            raise AssertionError("referral bonus must not reset traffic")
+
+    referral_panel = ReferralPanel()
+    remnawave.client = lambda: referral_panel
+    config.HYSTERIA2_HOST = config.HYSTERIA2_DE_HOST = ""
+    basic_squad = remnawave.REMNAWAVE_BASIC_SQUAD_UUID
+    lte_squad = remnawave.REMNAWAVE_LTE_SQUAD_UUID
+
+    def make_sub(uid, plan_id):
+        return db.create_or_extend_sub(uid, plan_id, 30, config.plan_devices(plan_id),
+                                       None, None, None)
+
+    async def check_referrer_bonus(referrer_uid, plan_id, existing_squads, expected_squad):
+        buyer_uid = referrer_uid + 100000
+        db.upsert_user(U(referrer_uid, f"referrer-{referrer_uid}"))
+        db.upsert_user(U(buyer_uid, f"buyer-{buyer_uid}"), ref_by=referrer_uid)
+        sub = make_sub(referrer_uid, plan_id)
+        order_id = db.create_order(buyer_uid, "b30", 69)
+        if existing_squads is not None:
+            referral_panel.add_user(referrer_uid, existing_squads)
+        before = db.parse(sub["expires_at"])
+        creates_before, patches_before = len(referral_panel.created), len(referral_panel.patches)
+
+        await service._referral_bonus(bot, buyer_uid, order_id, "b30")
+
+        updated_sub = db.get_active_sub(referrer_uid)
+        assert db.parse(updated_sub["expires_at"]) == before + timedelta(days=5)
+        if existing_squads is None:
+            assert len(referral_panel.created) == creates_before + 1
+            assert referral_panel.created[-1]["active_internal_squads"] == [expected_squad]
+        else:
+            assert len(referral_panel.patches) == patches_before + 1
+            assert referral_panel.patches[-1]["activeInternalSquads"] == [expected_squad]
+        assert referral_panel.users[remnawave.username_for(referrer_uid)]["activeInternalSquads"] == [expected_squad]
+
+    # +5: Basic, Premium, trial/legacy Default-Squad, plus missing panel users.
+    await check_referrer_bonus(5010000101, "b30", ["old-default-squad"], basic_squad)
+    await check_referrer_bonus(5010000111, "p60", ["old-default-squad"], lte_squad)
+    await check_referrer_bonus(5010000121, "trial", ["old-default-squad"], basic_squad)
+    await check_referrer_bonus(5010000131, "legacy-plan", None, basic_squad)
+    await check_referrer_bonus(5010000141, "p30", None, lte_squad)
+
+    # Trial provisioning is explicitly Basic on both POST (new panel user) and PATCH (legacy user).
+    trial_uid = 5010000301
+    db.upsert_user(U(trial_uid, "trial-new"))
+    trial_sub = make_sub(trial_uid, "trial")
+    await service._panel_provision(trial_uid, trial_sub)
+    assert referral_panel.created[-1]["active_internal_squads"] == [basic_squad]
+    trial_patch_uid = 5010000311
+    db.upsert_user(U(trial_patch_uid, "trial-existing"))
+    trial_patch_sub = make_sub(trial_patch_uid, "trial")
+    referral_panel.add_user(trial_patch_uid, ["old-default-squad"])
+    await service._panel_provision(trial_patch_uid, trial_patch_sub)
+    assert referral_panel.patches[-1]["activeInternalSquads"] == [basic_squad]
+
+    async def check_invitee_bonus(invitee_uid, plan_id, existing_squads, expected_squad):
+        inviter_uid = invitee_uid + 200000
+        db.upsert_user(U(inviter_uid, f"inviter-{inviter_uid}"))
+        db.upsert_user(U(invitee_uid, f"invitee-{invitee_uid}"), ref_by=inviter_uid)
+        sub = make_sub(invitee_uid, plan_id)
+        order_id = db.create_order(invitee_uid, plan_id, config.PLAN_BY_ID[plan_id].price)
+        if existing_squads is not None:
+            referral_panel.add_user(invitee_uid, existing_squads)
+        before = db.parse(sub["expires_at"])
+        creates_before, patches_before = len(referral_panel.created), len(referral_panel.patches)
+
+        await service._referral_bonus(bot, invitee_uid, order_id, plan_id)
+
+        updated_sub = db.get_active_sub(invitee_uid)
+        assert db.parse(updated_sub["expires_at"]) == before + timedelta(days=3)
+        if existing_squads is None:
+            assert len(referral_panel.created) == creates_before + 1
+            assert referral_panel.created[-1]["active_internal_squads"] == [expected_squad]
+        else:
+            assert len(referral_panel.patches) == patches_before + 1
+            assert referral_panel.patches[-1]["activeInternalSquads"] == [expected_squad]
+        assert referral_panel.users[remnawave.username_for(invitee_uid)]["activeInternalSquads"] == [expected_squad]
+
+    # +3 to the invitee follows the tariff actually purchased, on create and on update.
+    await check_invitee_bonus(5010000201, "b60", None, basic_squad)
+    await check_invitee_bonus(5010000211, "p90", ["old-default-squad"], lte_squad)
+
+    # No active local subscription keeps the existing admin fallback (no phantom dates or empty squad PATCH).
+    no_sub_referrer, no_sub_buyer = 5010000401, 5010100401
+    db.upsert_user(U(no_sub_referrer, "no-sub-referrer"))
+    db.upsert_user(U(no_sub_buyer, "no-sub-buyer"), ref_by=no_sub_referrer)
+    no_sub_order = db.create_order(no_sub_buyer, "b30", 69)
+    creates_before, patches_before, admins_before = (
+        len(referral_panel.created), len(referral_panel.patches), len(admins)
+    )
+    await service._referral_bonus(bot, no_sub_buyer, no_sub_order, "b30")
+    assert db.get_active_sub(no_sub_referrer) is None
+    assert len(referral_panel.created) == creates_before and len(referral_panel.patches) == patches_before
+    assert len(admins) == admins_before + 1
+    print("13) referrals: +5/+3 preserve Basic/LTE; trial/legacy/new panel users use the right squad ✅")
 
     config.HYSTERIA2_HOST, config.HYSTERIA2_DE_HOST = "138.124.79.69", "147.45.39.188"
     print("\nВСЕ ПРОВЕРКИ ПРОЙДЕНЫ")

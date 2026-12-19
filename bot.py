@@ -54,7 +54,7 @@ async def on_startup(bot: Bot) -> None:
              else "не настроен (ROLLY_API_KEY / ROLLY_SIGNING_SECRET) — ручной режим оплаты")
     import remnawave
     log.info("Remnawave: %s", f"автовыдача ключей включена ({config.REMNAWAVE_URL})" if remnawave.enabled()
-             else "не настроен — проверьте REMNAWAVE_API_TOKEN и REMNAWAVE_SQUAD_UUID")
+             else "не настроен — проверьте REMNAWAVE_API_TOKEN, REMNAWAVE_BASIC_SQUAD_UUID и REMNAWAVE_LTE_SQUAD_UUID")
     asyncio.create_task(reminder_loop(bot))
     asyncio.create_task(heartbeat())
     if hf_store.enabled():

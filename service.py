@@ -416,6 +416,7 @@ async def _panel_provision(uid: int, sub, extend_days: int = 0):
     expire_at = remnawave.as_utc_iso(sub["expires_at"])
     limit_gb = plan_data_limit_gb(sub["plan_id"])
     limit_bytes = limit_gb * GB
+    squad_uuid = remnawave.squad_uuid_for_plan(sub["plan_id"])
     # Сохраняем докупленные устройства: базовые значения — 1 для Basic и 3 для Premium.
     device_limit = max(1, int(sub["devices"] or plan_devices(sub["plan_id"])))
     muser = await m.get_user(username)
@@ -427,6 +428,7 @@ async def _panel_provision(uid: int, sub, extend_days: int = 0):
             traffic_limit_bytes=limit_bytes,
             hwid_device_limit=device_limit,
             telegram_id=uid,
+            active_internal_squads=[squad_uuid],
             description=f"tg:{uid}",
         )
         url = muser.get("subscriptionUrl") or ""
@@ -450,17 +452,15 @@ async def _panel_provision(uid: int, sub, extend_days: int = 0):
             "trafficLimitBytes": limit_bytes,
             "trafficLimitStrategy": "NO_RESET",
             "hwidDeviceLimit": device_limit,
+            # Назначаем строго один сквад по текущему оплаченному тарифу;
+            # это также мигрирует старых клиентов и переключает upgrade/downgrade.
+            "activeInternalSquads": [squad_uuid],
         }
         if muser.get("telegramId") is None:
             fields["telegramId"] = int(uid)
         if extend_days > 0 or muser.get("status") == "EXPIRED":
             # Оплаченная подписка должна снова работать; EXPIRED при активной SQLite-подписке — миграция даты.
             fields["status"] = "ACTIVE"
-        current_squads = muser.get("activeInternalSquads") or []
-        squad_ids = [s.get("uuid") if isinstance(s, dict) else s for s in current_squads]
-        if remnawave.REMNAWAVE_SQUAD_UUID not in squad_ids:
-            fields["activeInternalSquads"] = [*filter(None, squad_ids), remnawave.REMNAWAVE_SQUAD_UUID]
-
         updated = await m.update_user(user_id, fields)
         if isinstance(updated, dict) and updated:
             muser = updated
@@ -498,9 +498,11 @@ async def _referral_bonus(bot: Bot, uid: int, order_id: int | None, plan_id: str
         db.kv_set(f"ref_invitee:{uid}", db.iso(db.utcnow()))
         sub = db.get_active_sub(uid)
         try:
-            await remnawave.sync_expire(uid, sub["expires_at"])
+            if remnawave.enabled():
+                # Full provisioning also creates a missing panel user and sets the purchased tier's squad.
+                await _panel_provision(uid, sub)
         except Exception as e:  # noqa: BLE001
-            log.warning("invitee sync_expire: %s", e)
+            log.warning("invitee referral subscription sync: %s", e)
         await safe_send(bot, uid, texts.t(lang, "ref_invitee_bonus", days=REFERRAL_INVITEE_BONUS_DAYS,
                                          dd=texts.days_word(lang, REFERRAL_INVITEE_BONUS_DAYS),
                                          expires=screens.fmt_date(sub["expires_at"])))
@@ -511,9 +513,11 @@ async def _referral_bonus(bot: Bot, uid: int, order_id: int | None, plan_id: str
         db.add_days(u["ref_by"], REFERRAL_BONUS_DAYS)
         ref_sub = db.get_active_sub(u["ref_by"])
         try:
-            await remnawave.sync_expire(u["ref_by"], ref_sub["expires_at"])
+            if remnawave.enabled():
+                # Local sub is source of truth; update/repair the panel squad or create a missing user.
+                await _panel_provision(u["ref_by"], ref_sub)
         except Exception as e:  # noqa: BLE001
-            log.warning("referral sync_expire: %s", e)
+            log.warning("referrer subscription sync: %s", e)
         lang = db.get_lang(u["ref_by"])
         await safe_send(bot, u["ref_by"], texts.t(lang, "referral_bonus", expires=screens.fmt_date(ref_sub["expires_at"])))
     else:

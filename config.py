@@ -95,7 +95,14 @@ WEBHOOK_HOST = _env("WEBHOOK_HOST", "0.0.0.0")
 # ── Remnawave API v3 (автовыдача ключей) ──
 REMNAWAVE_URL = _env("REMNAWAVE_URL", "https://panel.dhost.cfd").rstrip("/")
 REMNAWAVE_API_TOKEN = _env("REMNAWAVE_API_TOKEN")
-REMNAWAVE_SQUAD_UUID = _env("REMNAWAVE_SQUAD_UUID")  # UUID внутреннего сквада Default-Squad
+# Отдельные внутренние сквады: Basic -> basic, Premium -> LTE (обход глушилок).
+# UUID не секреты; значения по умолчанию — сквады, настроенные владельцем в Remnawave.
+REMNAWAVE_BASIC_SQUAD_UUID = _env(
+    "REMNAWAVE_BASIC_SQUAD_UUID", "71da428d-5a19-420a-8741-95e9e8b5c2e4"
+)
+REMNAWAVE_LTE_SQUAD_UUID = _env(
+    "REMNAWAVE_LTE_SQUAD_UUID", "ce7b2ba1-1b84-4fb5-ae11-5110279e111c"
+)
 # Hysteria2 (UDP) — запасные Premium-каналы в нескольких локациях.
 HYSTERIA2_HOST = _env("HYSTERIA2_HOST", "")                   # Нидерланды
 HYSTERIA2_PORT = _env("HYSTERIA2_PORT", "443")
