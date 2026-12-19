@@ -19,6 +19,7 @@ ADMIN_CMDS = USER_CMDS + [
     BotCommand(command="orders", description="Заказы в работе"),
     BotCommand(command="stats", description="Статистика"),
     BotCommand(command="users", description="Последние пользователи"),
+    BotCommand(command="refcontest", description="Реферальный конкурс"),
     BotCommand(command="grant", description="Выдать доступ вручную"),
     BotCommand(command="addadmin", description="Добавить админа"),
     BotCommand(command="broadcast", description="Рассылка"),

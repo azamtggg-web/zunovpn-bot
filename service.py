@@ -14,7 +14,7 @@ import keyboards as kb
 import remnawave
 import screens
 import texts
-from config import ADMIN_IDS, DEVICES_MAX, DEVICE_ADDON_ID, GB, PLAN_BY_ID, PLANS, PROMO_ENABLED, REFERRAL_BONUS_DAYS, REFERRAL_INVITEE_BONUS_DAYS, plan_allows_device_addons, plan_data_limit_gb, plan_device_limit, plan_devices
+from config import ADMIN_IDS, DEVICES_MAX, DEVICE_ADDON_ID, GB, PLAN_BY_ID, PLANS, PROMO_ENABLED, REFERRAL_BONUS_DAYS, REFERRAL_INVITEE_BONUS_DAYS, REFERRAL_CONTEST_PRIZE_DAYS, REFERRAL_CONTEST_WINNERS, plan_allows_device_addons, plan_data_limit_gb, plan_device_limit, plan_devices
 
 log = logging.getLogger("service")
 
@@ -470,7 +470,7 @@ async def _sync_hy2(uid: int, sub, muser: dict):
     return sub
 
 
-async def _panel_provision(uid: int, sub, extend_days: int = 0):
+async def _panel_provision(uid: int, sub, extend_days: int = 0, reset_traffic: bool = False):
     """Создать/обновить пользователя Remnawave и сохранить subscriptionUrl в рабочей БД."""
     m = remnawave.client()
     username = remnawave.username_for(uid)
@@ -533,8 +533,8 @@ async def _panel_provision(uid: int, sub, extend_days: int = 0):
         if isinstance(updated, dict) and updated:
             muser = updated
 
-        if limit_bytes > 0 and extend_days > 0:
-            # Basic: новый оплаченный срок получает полный лимит трафика заново.
+        if limit_bytes > 0 and (extend_days > 0 or reset_traffic):
+            # Новый оплаченный/подарочный срок на Basic получает полный лимит трафика заново.
             try:
                 await m.reset_traffic(user_id)
             except Exception as e:  # noqa: BLE001
@@ -571,7 +571,7 @@ async def award_referral_signup_bonus(bot: Bot, invited_uid: int, referrer_uid: 
         if not remnawave.enabled():
             raise RuntimeError("Remnawave is not configured; referral subscription cannot be synchronized")
         # Existing active tier/device count are retained; no active subscription creates a 5-day Basic trial row.
-        sub = await _panel_provision(referrer_uid, sub)
+        sub = await _panel_provision(referrer_uid, sub, reset_traffic=created_new_sub)
         url = str(db.row_get(sub, "key_text") or "").strip()
         if not url:
             raise RuntimeError("Remnawave не вернула subscriptionUrl для реферального бонуса")
@@ -593,6 +593,46 @@ async def award_referral_signup_bonus(bot: Bot, invited_uid: int, referrer_uid: 
     await safe_send(bot, referrer_uid, texts.t(
         lang, template, days=REFERRAL_BONUS_DAYS,
         dd=texts.days_word(lang, REFERRAL_BONUS_DAYS),
+        expires=screens.fmt_date(sub["expires_at"]), url=escape(url),
+    ))
+    return True
+
+
+async def award_referral_contest_prize(bot: Bot, uid: int, contest_id: str) -> bool:
+    """Grant one 90-day contest prize; preserve an active plan/HWID or create Basic if absent."""
+    uid = int(uid)
+    sub, awarded, created_new_sub = db.apply_referral_contest_prize(
+        uid, contest_id, days=REFERRAL_CONTEST_PRIZE_DAYS,
+        fallback_plan_id="b90", fallback_devices=1,
+    )
+    if not awarded or not sub:
+        return False
+
+    lang = db.get_lang(uid)
+    try:
+        if not remnawave.enabled():
+            raise RuntimeError("Remnawave is not configured; contest prize cannot be synchronized")
+        sub = await _panel_provision(uid, sub, reset_traffic=created_new_sub)
+        url = str(db.row_get(sub, "key_text") or "").strip()
+        if not url:
+            raise RuntimeError("Remnawave не вернула subscriptionUrl для приза конкурса")
+    except Exception as e:  # noqa: BLE001 — дни сохранены, поддержку уведомляем о синхронизации
+        log.exception("referral contest prize provisioning failed for %s", uid)
+        await notify_admins(
+            bot,
+            f"⚠️ Приз конкурса (+{REFERRAL_CONTEST_PRIZE_DAYS} дней) записан в SQLite, но Remnawave не "
+            f"синхронизировалась для {screens.user_tag(db.get_user(uid))} (id <code>{uid}</code>): {escape(str(e))}",
+        )
+        await safe_send(bot, uid, texts.t(lang, "referral_contest_prize_sync_failed",
+                                         days=REFERRAL_CONTEST_PRIZE_DAYS,
+                                         dd=texts.days_word(lang, REFERRAL_CONTEST_PRIZE_DAYS)))
+        return True
+
+    template = "referral_contest_prize_new" if created_new_sub else "referral_contest_prize_existing"
+    await safe_send(bot, uid, texts.t(
+        lang, template, days=REFERRAL_CONTEST_PRIZE_DAYS,
+        dd=texts.days_word(lang, REFERRAL_CONTEST_PRIZE_DAYS),
+        winners=REFERRAL_CONTEST_WINNERS,
         expires=screens.fmt_date(sub["expires_at"]), url=escape(url),
     ))
     return True

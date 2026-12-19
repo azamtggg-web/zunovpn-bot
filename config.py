@@ -125,6 +125,9 @@ DISPLAY_TZ = _env("DISPLAY_TZ", "Europe/Moscow")
 REFERRAL_BONUS_DAYS = 5   # пригласившему — один раз сразу при первом /start нового пользователя по ссылке
 # Приглашённому — +REFERRAL_INVITEE_BONUS_DAYS к первой оплаченной подписке (0 — выключить)
 REFERRAL_INVITEE_BONUS_DAYS = int(_env("REFERRAL_INVITEE_BONUS_DAYS", "3"))
+REFERRAL_CONTEST_DAYS = 14
+REFERRAL_CONTEST_WINNERS = 3
+REFERRAL_CONTEST_PRIZE_DAYS = 90
 
 # ── Промокоды (бонусные дни к подписке; цена заказа не меняется) ──
 PROMO_ENABLED = _env("PROMO_ENABLED", "1") == "1"

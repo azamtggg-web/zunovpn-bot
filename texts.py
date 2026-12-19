@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Все клиентские тексты (RU / EN). Формулировки главного экрана и экрана оплаты — по образцу референса."""
-from config import BRAND, DEVICES_DEFAULT, DEVICES_MAX, DEVICE_ADDON_ID, DEVICE_ADDON_PRICE, PLANS, REFERRAL_BONUS_DAYS, REFERRAL_INVITEE_BONUS_DAYS, \
+from config import BRAND, DEVICES_DEFAULT, DEVICES_MAX, DEVICE_ADDON_ID, DEVICE_ADDON_PRICE, PLANS, REFERRAL_BONUS_DAYS, REFERRAL_INVITEE_BONUS_DAYS, REFERRAL_CONTEST_DAYS, REFERRAL_CONTEST_WINNERS, REFERRAL_CONTEST_PRIZE_DAYS, \
     SUPPORT_CONTACT, SUPPORT_HOURS
 
 
@@ -246,6 +246,18 @@ T = {
         "ru": "🎁 +{days} {dd} за нового друга уже начислены. Синхронизация доступа задержалась — поддержка уведомлена.",
         "en": "🎁 +{days} {dd} for your new friend has been credited. Access synchronization is delayed — support has been notified.",
     },
+    "referral_contest_prize_existing": {
+        "ru": "🏆 <b>Вы в топ-{winners} реферального конкурса!</b>\nПриз: ещё {days} {dd} VPN. Ваш тариф и лимит устройств сохранены; доступ действует до <b>{expires}</b>.\n\n🔑 Ваша ссылка:\n<code>{url}</code>",
+        "en": "🏆 <b>You placed in the referral contest top {winners}!</b>\nPrize: {days} {dd} of VPN. Your plan and device limit are unchanged; access is valid until <b>{expires}</b>.\n\n🔑 Your link:\n<code>{url}</code>",
+    },
+    "referral_contest_prize_new": {
+        "ru": "🏆 <b>Вы в топ-{winners} реферального конкурса!</b>\nПриз: Basic на {days} {dd} VPN, действует до <b>{expires}</b>, 1 устройство.\n\n🔑 Ваша готовая ссылка:\n<code>{url}</code>",
+        "en": "🏆 <b>You placed in the referral contest top {winners}!</b>\nPrize: Basic VPN for {days} {dd}, valid until <b>{expires}</b>, 1 device.\n\n🔑 Your ready-to-use link:\n<code>{url}</code>",
+    },
+    "referral_contest_prize_sync_failed": {
+        "ru": "🏆 Приз конкурса (+{days} {dd} VPN) начислен. Синхронизация доступа задержалась — поддержка уведомлена.",
+        "en": "🏆 Your contest prize (+{days} {dd} of VPN) was credited. Access synchronization is delayed — support has been notified.",
+    },
     # ── рефералка: бонус приглашённому + подсказка «делиться в личке» ──
     "ref_invitee_bonus": {
         "ru": "🎁 <b>Вам +{days} {dd} в подарок</b>\nВы пришли по приглашению друга — спасибо, что выбрали {BRAND}.\nНовый срок действия: <b>{expires}</b>",
@@ -368,6 +380,18 @@ T = {
               f"{plural_ru(REFERRAL_BONUS_DAYS, 'день', 'дня', 'дней')}</b> сразу. Если у вас нет активной подписки, будет создан Basic.",
         "en": f"\n🎁 Get <b>+{REFERRAL_BONUS_DAYS} {days_word('en', REFERRAL_BONUS_DAYS)}</b> as soon as a new user starts the bot through your link. If you have no active plan, a Basic subscription is created.",
     },
+    "referral_contest_active": {
+        "ru": f"\n🏆 Идёт {REFERRAL_CONTEST_DAYS}-дневная акция: топ-{REFERRAL_CONTEST_WINNERS} по новым регистрациям получат по 3 месяца VPN ({REFERRAL_CONTEST_PRIZE_DAYS} дней). Ваш результат: <b>{{n}}</b>. Завершение: <b>{{end}}</b>.",
+        "en": f"\n🏆 The {REFERRAL_CONTEST_DAYS}-day contest is live: the top {REFERRAL_CONTEST_WINNERS} by new registrations win 3 months ({REFERRAL_CONTEST_PRIZE_DAYS} days) of VPN each. Your count: <b>{{n}}</b>. Ends: <b>{{end}}</b>.",
+    },
+    "referral_contest_ending": {
+        "ru": "\n🏆 Приём участников завершён, подводим итоги конкурса. Победители получат по 3 месяца VPN.",
+        "en": "\n🏆 Entries are closed; contest results are being finalized. Winners get 3 months of VPN each.",
+    },
+    "referral_contest_finished": {
+        "ru": "\n🏆 Реферальный конкурс завершён. Спасибо за участие!",
+        "en": "\n🏆 The referral contest has ended. Thanks for participating!",
+    },
     "my": {
         "ru": ("📱 <b>Моя подписка</b>\n\n> 📦 Тариф: <b>{plan}</b>\n> 📅 Действует до: <b>{expires}</b> (осталось {days} {dd})\n"
                "> 📱 Устройств: <b>{devices}</b>\n> ♾ Трафик: безлимит"),
@@ -394,7 +418,7 @@ def t(lang: str, key: str, **kw) -> str:
 SUPPORT_ADMIN_NEW = "✉️ <b>Сообщение в поддержку</b>\nот: {who} · ID <code>{uid}</code> · язык: {lang}"
 ADMIN_REPLY_PROMPT = "✍️ Напишите ответ пользователю <code>{uid}</code> одним сообщением.\n/cancel — отмена."
 ADMIN_REPLY_SENT = "✅ Ответ отправлен."
-ADMIN_TEXT_HINT = ("⚙️ Команды админа: /admin, /orders, /users, /stats, /grant, /broadcast, /ban, /unban, /addadmin.\n"
+ADMIN_TEXT_HINT = ("⚙️ Команды админа: /admin, /orders, /users, /stats, /refcontest, /grant, /broadcast, /ban, /unban, /addadmin.\n"
                    "Чтобы ответить пользователю — кнопка «✉️ Ответить» под его сообщением.")
 USER_SUPPORT_PREFIX = f"🎧 <b>Поддержка {BRAND}</b>\n\n"
 DEVICE_ADDON_TITLE = f"+1 устройство ({DEVICE_ADDON_PRICE} ₽)"
@@ -412,6 +436,7 @@ ADMIN_HELP = (
     "/channel — проверить подключение канала\n"
     "/stats — статистика\n"
     "/users — последние пользователи\n"
+    "/refcontest start|status|top|finish — 14-дневный конкурс рефералов и призы\n"
     "/grant &lt;user_id&gt; &lt;plan&gt; — выдать доступ вручную (тест/подарок)\n"
     "/paytest [тариф] — тестовый платёж RollyPay (sandbox, без денег)\n"
     "/revoke &lt;user_id&gt; — отключить доступ (удалить из панели, погасить подписки)\n"

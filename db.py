@@ -217,6 +217,38 @@ def count_paid_referrals(uid: int) -> int:
                 "WHERE u.ref_by=? AND o.status IN ('paid','issued')", uid)["c"]
 
 
+def count_referrals_between(uid: int, start_at: str, end_at: str) -> int:
+    return int(_one(
+        "SELECT COUNT(*) AS c FROM users WHERE ref_by=? AND ref_by<>id AND created_at>=? AND created_at<?",
+        int(uid), start_at, end_at,
+    )["c"])
+
+
+def referral_leaderboard(start_at: str, end_at: str, limit: int | None = 3) -> list:
+    """Rank inviters by unique first-time registrations inside a campaign window."""
+    sql = (
+        "SELECT invited.ref_by AS user_id, COUNT(*) AS referral_count, "
+        "MAX(invited.created_at) AS last_referral_at "
+        "FROM users AS invited JOIN users AS inviter ON inviter.id=invited.ref_by "
+        "WHERE invited.ref_by IS NOT NULL AND invited.ref_by<>invited.id "
+        "AND invited.created_at>=? AND invited.created_at<? "
+        "GROUP BY invited.ref_by "
+        "ORDER BY referral_count DESC, last_referral_at ASC, user_id ASC"
+    )
+    if limit is None:
+        return _all(sql, start_at, end_at)
+    return _all(sql + " LIMIT ?", start_at, end_at, max(0, int(limit)))
+
+
+def get_referral_contest() -> dict:
+    return {
+        "status": kv_get("ref_contest:status", "inactive"),
+        "contest_id": kv_get("ref_contest:id"),
+        "start_at": kv_get("ref_contest:start_at"),
+        "end_at": kv_get("ref_contest:end_at"),
+    }
+
+
 def get_lang(uid: int, default: str = "ru") -> str:
     r = _one("SELECT lang FROM users WHERE id=?", uid)
     return (r and r["lang"]) or default
@@ -450,6 +482,66 @@ def apply_referral_signup_bonus(invited_uid: int, referrer_uid: int, days: int,
                     "INSERT INTO subs(user_id, plan_id, devices, order_id, key_text, key_file_id, "
                     "activated_at, expires_at) VALUES(?,?,?,?,?,?,?,?)",
                     (referrer_uid, fallback_plan_id, int(fallback_devices), None, None, None,
+                     now, iso(now_dt + timedelta(days=days))),
+                )
+                sub_id = _conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+                sub = _conn.execute("SELECT * FROM subs WHERE id=?", (sub_id,)).fetchone()
+            _conn.commit()
+            _dirty = True
+            return sub, True, created_new_sub
+        except Exception:
+            _conn.rollback()
+            raise
+
+
+def apply_referral_contest_prize(uid: int, contest_id: str, days: int = 90,
+                                 fallback_plan_id: str = "b90", fallback_devices: int = 1):
+    """Apply one contest prize atomically; keep an active plan/devices or create a Basic grant."""
+    global _dirty
+    uid, days = int(uid), int(days)
+    contest_id = str(contest_id or "").strip()
+    if not contest_id or days <= 0:
+        return None, False, False
+    now_dt = utcnow()
+    now = iso(now_dt)
+    marker_key = f"ref_contest_prize:{contest_id}:{uid}"
+    with _lock:
+        _conn.execute("BEGIN IMMEDIATE")
+        try:
+            if _conn.execute("SELECT 1 FROM users WHERE id=?", (uid,)).fetchone() is None:
+                _conn.rollback()
+                return None, False, False
+            claimed = _conn.execute("SELECT 1 FROM kv WHERE key=?", (marker_key,)).fetchone()
+            if claimed:
+                sub = _conn.execute(
+                    "SELECT * FROM subs WHERE user_id=? AND active=1 AND expires_at>? "
+                    "ORDER BY expires_at DESC LIMIT 1", (uid, now)
+                ).fetchone()
+                if sub is None:
+                    sub = _conn.execute(
+                        "SELECT * FROM subs WHERE user_id=? ORDER BY expires_at DESC LIMIT 1", (uid,)
+                    ).fetchone()
+                _conn.commit()
+                return sub, False, False
+
+            _conn.execute("INSERT INTO kv(key, value) VALUES(?,?)", (marker_key, contest_id))
+            sub = _conn.execute(
+                "SELECT * FROM subs WHERE user_id=? AND active=1 AND expires_at>? "
+                "ORDER BY expires_at DESC LIMIT 1", (uid, now)
+            ).fetchone()
+            created_new_sub = sub is None
+            if sub:
+                new_expiry = iso(parse(sub["expires_at"]) + timedelta(days=days))
+                _conn.execute("UPDATE subs SET expires_at=?, reminded_at=NULL WHERE id=?",
+                              (new_expiry, sub["id"]))
+                sub = _conn.execute("SELECT * FROM subs WHERE id=?", (sub["id"],)).fetchone()
+            else:
+                _conn.execute("UPDATE subs SET active=0 WHERE user_id=? AND active=1 AND expires_at<=?",
+                              (uid, now))
+                _conn.execute(
+                    "INSERT INTO subs(user_id, plan_id, devices, order_id, key_text, key_file_id, "
+                    "activated_at, expires_at) VALUES(?,?,?,?,?,?,?,?)",
+                    (uid, fallback_plan_id, int(fallback_devices), None, None, None,
                      now, iso(now_dt + timedelta(days=days))),
                 )
                 sub_id = _conn.execute("SELECT last_insert_rowid()").fetchone()[0]

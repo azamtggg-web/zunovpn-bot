@@ -445,6 +445,102 @@ def users_text() -> str:
     return "\n".join(out)
 
 
+def _referral_contest_board(start_at: str, end_at: str) -> list[str]:
+    rows = db.referral_leaderboard(start_at, end_at, config.REFERRAL_CONTEST_WINNERS)
+    if not rows:
+        return ["Пока нет приглашённых, зарегистрировавшихся в период конкурса."]
+    out = ["<b>Текущий топ:</b>"]
+    for place, row in enumerate(rows, 1):
+        uid = int(row["user_id"])
+        out.append(f"{place}. {screens.user_tag(db.get_user(uid))} · "
+                   f"<b>{int(row['referral_count'])}</b> новых регистраций · <code>{uid}</code>")
+    return out
+
+
+@router.message(Command("refcontest"), IsAdmin())
+async def cmd_refcontest(m: Message, bot: Bot):
+    parts = (m.text or "").split()
+    action = parts[1].lower() if len(parts) > 1 else "status"
+    contest = db.get_referral_contest()
+
+    if action == "start":
+        if contest["status"] in ("active", "finishing"):
+            return await m.answer(
+                f"Уже есть незавершённый конкурс: до {db.parse(contest['end_at']).strftime('%d.%m.%Y %H:%M UTC')}. "
+                "Сначала выполните /refcontest finish."
+            )
+        # User timestamps are stored to seconds; begin at the next second so earlier same-second signups do not count.
+        start_dt = db.parse(db.iso(db.utcnow())) + timedelta(seconds=1)
+        end_dt = start_dt + timedelta(days=config.REFERRAL_CONTEST_DAYS)
+        contest_id = db.iso(start_dt)
+        db.kv_set("ref_contest:id", contest_id)
+        db.kv_set("ref_contest:start_at", contest_id)
+        db.kv_set("ref_contest:end_at", db.iso(end_dt))
+        db.kv_set("ref_contest:status", "active")
+        return await m.answer(
+            f"🏆 Конкурс запущен на {config.REFERRAL_CONTEST_DAYS} дней.\n"
+            f"Старт: {start_dt.strftime('%d.%m.%Y %H:%M UTC')}\n"
+            f"Финиш: {end_dt.strftime('%d.%m.%Y %H:%M UTC')}\n"
+            "Считаются только новые аккаунты, впервые запустившие бота по ссылке. "
+            "После окончания: /refcontest finish."
+        )
+
+    if not contest["start_at"] or not contest["end_at"] or not contest["contest_id"]:
+        return await m.answer("Реферальный конкурс ещё не запускали. Команда старта: /refcontest start")
+
+    start_dt = db.parse(contest["start_at"])
+    end_dt = db.parse(contest["end_at"])
+    now = db.utcnow()
+    if action in ("status", "top"):
+        # DB timestamps have second precision: include registrations created in the current second.
+        until = min(now + timedelta(seconds=1), end_dt)
+        board = _referral_contest_board(contest["start_at"], db.iso(until)) if until > start_dt else [
+            "Пока нет приглашённых, зарегистрировавшихся в период конкурса."
+        ]
+        status_text = {
+            "active": "идёт",
+            "finishing": "подводим итоги",
+            "finished": "завершён",
+        }.get(contest["status"], contest["status"])
+        return await m.answer(
+            f"🏆 <b>Реферальный конкурс — {status_text}</b>\n"
+            f"Период: {start_dt.strftime('%d.%m.%Y %H:%M UTC')} — {end_dt.strftime('%d.%m.%Y %H:%M UTC')}\n"
+            f"Призы: топ-{config.REFERRAL_CONTEST_WINNERS} получает по {config.REFERRAL_CONTEST_PRIZE_DAYS} дней VPN.\n\n"
+            + "\n".join(board)
+        )
+
+    if action == "finish":
+        if contest["status"] == "finished":
+            return await m.answer("Этот конкурс уже завершён; повторного начисления призов не будет.")
+        if contest["status"] not in ("active", "finishing"):
+            return await m.answer("Нет активного конкурса для завершения.")
+        if now < end_dt:
+            return await m.answer(
+                f"Конкурс ещё идёт до {end_dt.strftime('%d.%m.%Y %H:%M UTC')}. "
+                "Досрочное завершение не поддерживается."
+            )
+
+        db.kv_set("ref_contest:status", "finishing")
+        winners = db.referral_leaderboard(contest["start_at"], contest["end_at"],
+                                          config.REFERRAL_CONTEST_WINNERS)
+        if not winners:
+            db.kv_set("ref_contest:status", "finished")
+            return await m.answer("🏁 Конкурс завершён, но новых реферальных регистраций не было.")
+
+        lines = ["🏁 <b>Итоги конкурса</b>"]
+        for place, row in enumerate(winners, 1):
+            uid = int(row["user_id"])
+            awarded = await service.award_referral_contest_prize(bot, uid, contest["contest_id"])
+            result = "приз начислен" if awarded else "приз уже был начислен"
+            lines.append(f"{place}. {screens.user_tag(db.get_user(uid))} · "
+                         f"{int(row['referral_count'])} новых · {result} · <code>{uid}</code>")
+        db.kv_set("ref_contest:status", "finished")
+        return await m.answer("\n".join(lines) +
+                              f"\nКаждому победителю выдано по {config.REFERRAL_CONTEST_PRIZE_DAYS} дней VPN.")
+
+    return await m.answer("Формат: /refcontest start · /refcontest status · /refcontest finish")
+
+
 # ── админы ──
 @router.message(Command("addadmin"), IsAdmin())
 async def cmd_addadmin(m: Message):

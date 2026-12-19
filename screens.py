@@ -240,6 +240,21 @@ def invite_screen(uid: int, bot_username: str, lang: str) -> str:
     bonus = t(lang, "invite_bonus") if REFERRAL_BONUS_DAYS > 0 else ""
     if REFERRAL_INVITEE_BONUS_DAYS > 0:
         bonus += t(lang, "invite_bonus_friend")
+
+    contest = db.get_referral_contest()
+    if contest["start_at"] and contest["end_at"]:
+        contest_status = contest["status"]
+        if contest_status == "active":
+            if db.utcnow() < db.parse(contest["end_at"]):
+                n = db.count_referrals_between(uid, contest["start_at"], contest["end_at"])
+                bonus += t(lang, "referral_contest_active", n=n, end=fmt_date(contest["end_at"]))
+            else:
+                bonus += t(lang, "referral_contest_ending")
+        elif contest_status == "finishing":
+            bonus += t(lang, "referral_contest_ending")
+        elif contest_status == "finished":
+            bonus += t(lang, "referral_contest_finished")
+
     if bonus:
         bonus += t(lang, "invite_share_hint")   # делиться ссылкой — в личке (юридическая гигиена)
     return t(lang, "invite", url=url, n=db.count_referrals(uid), n_paid=db.count_paid_referrals(uid), bonus=bonus)

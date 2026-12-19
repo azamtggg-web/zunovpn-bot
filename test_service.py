@@ -754,6 +754,121 @@ async def main() -> None:
         db.set_order_status(order_id, "issued")
         return sub, order_id
 
+    # Contest ranking counts only unique new registrations in the inclusive-start/exclusive-end window.
+    contest_start_dt = db.utcnow() + timedelta(days=100)
+    contest_start = db.iso(contest_start_dt)
+    contest_end = db.iso(contest_start_dt + timedelta(days=1))
+    contest_referrers = [5020000001, 5020000002, 5020000003]
+    for uid in contest_referrers:
+        db.upsert_user(U(uid, f"contest-{uid}"))
+    registration_index = 1
+    for referrer_uid, number in zip(contest_referrers, (3, 2, 1)):
+        for index in range(number):
+            invited_uid = referrer_uid * 10 + index
+            db.upsert_user(U(invited_uid, f"contest-invite-{referrer_uid}-{index}"), ref_by=referrer_uid)
+            db._q("UPDATE users SET created_at=? WHERE id=?",
+                  db.iso(contest_start_dt + timedelta(seconds=registration_index)), invited_uid)
+            registration_index += 1
+    contest_board = db.referral_leaderboard(contest_start, contest_end, 3)
+    assert [int(row["user_id"]) for row in contest_board] == contest_referrers, [dict(row) for row in contest_board]
+    assert [int(row["referral_count"]) for row in contest_board] == [3, 2, 1]
+    assert db.count_referrals_between(contest_referrers[0], contest_start, contest_end) == 3
+
+    # Contest prizes add 90 days without downgrading active plans or reducing paid HWID slots.
+    async def check_contest_prize(uid, plan_id, existing_squads, expected_squad, stored_devices):
+        db.upsert_user(U(uid, f"contest-winner-{uid}"))
+        sub, _ = make_paid_sub(uid, plan_id)
+        db.set_active_sub_devices(uid, stored_devices)
+        before = db.parse(sub["expires_at"])
+        expected_hwid = config.plan_device_limit(plan_id, stored_devices)
+        if existing_squads is not None:
+            referral_panel.add_user(uid, existing_squads)
+        creates_before, patches_before = len(referral_panel.created), len(referral_panel.patches)
+        assert await service.award_referral_contest_prize(bot, uid, "contest-test-2026")
+        updated = db.get_active_sub(uid)
+        assert db.parse(updated["expires_at"]) == before + timedelta(days=90)
+        assert updated["plan_id"] == plan_id and updated["devices"] == expected_hwid
+        if existing_squads is None:
+            assert len(referral_panel.created) == creates_before + 1
+            assert referral_panel.created[-1]["active_internal_squads"] == [expected_squad]
+            assert referral_panel.created[-1]["hwid_device_limit"] == expected_hwid
+        else:
+            assert len(referral_panel.patches) == patches_before + 1
+            assert referral_panel.patches[-1]["activeInternalSquads"] == [expected_squad]
+            assert referral_panel.patches[-1]["hwidDeviceLimit"] == expected_hwid
+        assert not await service.award_referral_contest_prize(bot, uid, "contest-test-2026")
+        assert db.get_active_sub(uid)["expires_at"] == updated["expires_at"]
+
+    await check_contest_prize(5020000101, "b30", ["old-squad"], basic_squad, 4)
+    await check_contest_prize(5020000102, "p60", None, lte_squad, 5)
+
+    no_sub_winner = 5020000103
+    db.upsert_user(U(no_sub_winner, "contest-winner-no-sub"))
+    contest_created_before = len(referral_panel.created)
+    assert await service.award_referral_contest_prize(bot, no_sub_winner, "contest-test-no-sub")
+    contest_basic = db.get_active_sub(no_sub_winner)
+    assert contest_basic["plan_id"] == "b90" and contest_basic["devices"] == 1
+    assert contest_basic["key_text"] == f"https://sub.test/{remnawave.username_for(no_sub_winner)}"
+    assert len(referral_panel.created) == contest_created_before + 1
+    assert referral_panel.created[-1]["active_internal_squads"] == [basic_squad]
+    assert referral_panel.created[-1]["hwid_device_limit"] == 1
+    assert not await service.award_referral_contest_prize(bot, no_sub_winner, "contest-test-no-sub")
+
+    # Admin launch/status/finish flow runs for exactly 14 days and grants prizes once to the top 3.
+    from handlers import admin as hadmin
+
+    class AdminCommandMessage:
+        def __init__(self, text):
+            self.text = text
+            self.answers = []
+
+        async def answer(self, text, **kwargs):
+            self.answers.append(text)
+            return None
+
+    start_message = AdminCommandMessage("/refcontest start")
+    await hadmin.cmd_refcontest(start_message, bot)
+    contest_state = db.get_referral_contest()
+    assert contest_state["status"] == "active"
+    assert db.parse(contest_state["end_at"]) - db.parse(contest_state["start_at"]) == timedelta(days=14)
+    admin_winner_1, admin_winner_2 = 5020000201, 5020000202
+    db.upsert_user(U(admin_winner_1, "admin-contest-winner-1"))
+    db.upsert_user(U(admin_winner_2, "admin-contest-winner-2"))
+    registration_index = 1
+    for index in range(2):
+        invited_uid = admin_winner_1 * 10 + index
+        db.upsert_user(U(invited_uid, f"admin-contest-invite-1-{index}"), ref_by=admin_winner_1)
+        db._q("UPDATE users SET created_at=? WHERE id=?",
+              db.iso(db.parse(contest_state["start_at"]) + timedelta(seconds=registration_index)), invited_uid)
+        registration_index += 1
+    invited_uid = admin_winner_2 * 10
+    db.upsert_user(U(invited_uid, "admin-contest-invite-2"), ref_by=admin_winner_2)
+    db._q("UPDATE users SET created_at=? WHERE id=?",
+          db.iso(db.parse(contest_state["start_at"]) + timedelta(seconds=registration_index)), invited_uid)
+    status_message = AdminCommandMessage("/refcontest status")
+    real_utcnow = db.utcnow
+    db.utcnow = lambda: db.parse(contest_state["start_at"]) + timedelta(seconds=10)
+    try:
+        await hadmin.cmd_refcontest(status_message, bot)
+    finally:
+        db.utcnow = real_utcnow
+    assert "Текущий топ" in status_message.answers[-1], status_message.answers[-1]
+    db.utcnow = lambda: db.parse(contest_state["end_at"]) + timedelta(seconds=1)
+    try:
+        finish_message = AdminCommandMessage("/refcontest finish")
+        await hadmin.cmd_refcontest(finish_message, bot)
+    finally:
+        db.utcnow = real_utcnow
+    assert db.get_referral_contest()["status"] == "finished"
+    assert db.get_active_sub(admin_winner_1) is not None, finish_message.answers[-1]
+    assert db.get_active_sub(admin_winner_2) is not None, finish_message.answers[-1]
+    assert db.get_active_sub(admin_winner_1)["plan_id"] == "b90"
+    assert db.get_active_sub(admin_winner_2)["plan_id"] == "b90"
+    repeat_finish = AdminCommandMessage("/refcontest finish")
+    await hadmin.cmd_refcontest(repeat_finish, bot)
+    assert "уже завершён" in repeat_finish.answers[-1]
+    print("12a) конкурс: рейтинг по новым регистрациям, 14 дней и одноразовая выдача топ-3 по 90 дней ✅")
+
     async def check_signup_bonus_existing(referrer_uid, plan_id, existing_squads, expected_squad, stored_devices):
         invited_uid = referrer_uid + 100000
         assert db.upsert_user(U(referrer_uid, f"referrer-{referrer_uid}"))
