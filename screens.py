@@ -9,7 +9,7 @@ import db
 import keyboards as kb
 from config import BRAND, CABINET_URL, DEVICES_DEFAULT, DEVICES_MAX, DEVICE_ADDON_PRICE, DEVICE_ADDON_ID, \
     PLAN_TITLE_EN, DISPLAY_TZ, PLAN_BY_ID, PLANS, REFERRAL_BONUS_DAYS, REFERRAL_INVITEE_BONUS_DAYS, TIERS, TIER_BY_PLAN, \
-    plan_data_limit_gb, plan_devices
+    plan_allows_device_addons, plan_data_limit_gb, plan_device_limit, plan_devices
 from texts import days_word, devices_word, t
 
 _TZ = ZoneInfo(DISPLAY_TZ)
@@ -56,11 +56,12 @@ def main_screen(uid: int, lang: str) -> str:
     uid_line = t(lang, "id_line", uid=uid)
     if sub:
         left = days_left(sub["expires_at"])
+        devices = plan_device_limit(sub["plan_id"], sub["devices"])
         status = t(lang, "status_active")
         info = [
             uid_line,
-            t(lang, "plan_line", plan=plan_title(sub["plan_id"], lang), devices=sub["devices"],
-              dw=devices_word(lang, sub["devices"])),
+            t(lang, "plan_line", plan=plan_title(sub["plan_id"], lang), devices=devices,
+              dw=devices_word(lang, devices)),
             t(lang, "expiry_line", expires=fmt_date(sub["expires_at"]), days=left, dd=days_word(lang, left)),
             t(lang, "note_active"),
             cabinet,
@@ -156,7 +157,9 @@ def tier_screen(lang: str, tier_id: str) -> str:
                   t(lang, "tier_basic_total")]
     else:
         lines += [t(lang, f"{k}_feat1"), t(lang, f"{k}_feat2", gb=tier.data_limit_gb), t(lang, f"{k}_feat3")]
-    lines.append(t(lang, "tier_devices", dev=tier.devices, max=DEVICES_MAX))
+    lines.append(t(lang, "tier_devices", dev=tier.devices))
+    if tier_id == "premium":
+        lines.append(t(lang, "tier_devices_addon", max=DEVICES_MAX))
     lines += ["", t(lang, "tier_choose")]
     return "\n".join(lines)
 
@@ -167,10 +170,10 @@ def plan_screen(lang: str, plan_id: str) -> str:
 
 def _plan_screen_raw(lang: str, plan_id: str) -> str:
     if plan_id == DEVICE_ADDON_ID:
-        return (f"📱 <b>{'+1 устройство' if lang == 'ru' else '+1 device'}</b>\n\n"
+        return (f"📱 <b>{'+1 устройство Premium' if lang == 'ru' else '+1 Premium device'}</b>\n\n"
                 f"💰 Стоимость: <b>{kb.money(DEVICE_ADDON_PRICE)}</b>\n\n" +
-                ("Ключ останется прежним — просто увеличится число устройств." if lang == "ru"
-                 else "Your key stays the same — only the device count increases.") + "\n\n" +
+                ("Доступно только при активной подписке Premium. Ключ останется прежним — увеличится лимит устройств." if lang == "ru"
+                 else "Available with an active Premium subscription only. Your key stays the same; the device limit increases.") + "\n\n" +
                 ("Нажмите «Оплатить» — откроется страница оплаты." if lang == "ru"
                  else "Tap “Pay” to open the payment page."))
     p = PLAN_BY_ID[plan_id]
@@ -212,17 +215,23 @@ def my_screen(uid: int, lang: str) -> str:
             return t(lang, "my_expired", expires=fmt_date(last["expires_at"]))
         return t(lang, "my_none")
     left = days_left(sub["expires_at"])
+    devices = plan_device_limit(sub["plan_id"], sub["devices"])
     return t(lang, "my", plan=plan_title(sub["plan_id"], lang), expires=fmt_date(sub["expires_at"]),
-             days=left, dd=days_word(lang, left), devices=sub["devices"])
+             days=left, dd=days_word(lang, left), devices=devices)
 
 
 def devices_screen(uid: int, lang: str) -> str | None:
-    """None — если активной подписки нет (вызывающий показывает no_sub_for_devices)."""
+    """None — если активной подписки нет; add-on карточка — только для Premium."""
     sub = db.get_active_sub(uid)
     if not sub:
         return None
-    return t(lang, "devices", plan=plan_title(sub["plan_id"], lang), devices=sub["devices"],
-             dw=devices_word(lang, sub["devices"]), price=kb.money(DEVICE_ADDON_PRICE))
+    if not plan_allows_device_addons(sub["plan_id"]):
+        return t(lang, "device_addon_premium_only")
+    devices = plan_device_limit(sub["plan_id"], sub["devices"])
+    if devices >= DEVICES_MAX:
+        return t(lang, "devices_max", max=DEVICES_MAX)
+    return t(lang, "devices", plan=plan_title(sub["plan_id"], lang), devices=devices,
+             dw=devices_word(lang, devices), price=kb.money(DEVICE_ADDON_PRICE))
 
 
 def invite_screen(uid: int, bot_username: str, lang: str) -> str:

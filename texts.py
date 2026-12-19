@@ -68,8 +68,10 @@ T = {
     "tier_basic_traffic": {"ru": "📶 Трафик: <b>{gb} ГБ</b> за каждый месяц подписки", "en": "📶 Traffic: <b>{gb} GB</b> for every month"},
     "tier_basic_limits": {"ru": "📊 {rows}", "en": "📊 {rows}"},
     "tier_basic_total": {"ru": "📏 Лимит общий на весь срок — не сбрасывается", "en": "📏 The cap covers the whole period — no resets"},
-    "tier_devices": {"ru": "📱 Устройств в тарифе: <b>{dev}</b> (можно докупить до {max})",
-                     "en": "📱 Devices included: <b>{dev}</b> (up to {max} can be added)"},
+    "tier_devices": {"ru": "📱 Устройств в тарифе: <b>{dev}</b>.",
+                     "en": "📱 Devices included: <b>{dev}</b>."},
+    "tier_devices_addon": {"ru": "➕ На Premium можно докупить слоты — всего до <b>{max}</b> устройств.",
+                            "en": "➕ Premium can add device slots — up to <b>{max}</b> devices total."},
     "tier_choose": {"ru": "⬇️ <b>Выберите срок подписки:</b>", "en": "⬇️ <b>Choose your subscription period:</b>"},
     "channel_gate": {
         "ru": ("📢 <b>Подпишитесь на наш канал</b>\n\n"
@@ -110,18 +112,18 @@ T = {
     "channel_btn": {"ru": "📢 Канал", "en": "📢 Channel"},
     "traffic_limited": {"ru": "лимит <b>{gb} ГБ</b> на весь срок", "en": "cap of <b>{gb} GB</b> for the whole period"},
     "traffic_unlimited": {"ru": "без ограничений", "en": "unlimited"},
-    "plans_quote": {"ru": "<b>Безлимитный трафик в каждом пакете. Ты выбираешь только срок и количество устройств.</b>",
-                    "en": "<b>Unlimited traffic in every plan. You only choose the period and the number of devices.</b>"},
+    "plans_quote": {"ru": "<b>Выберите тариф и срок; число устройств зависит от тарифа.</b>",
+                    "en": "<b>Choose a plan and period; device limits depend on the plan.</b>"},
     "plans_feat1": {"ru": "🚀 Безлимитный трафик и высокая скорость.", "en": "🚀 Unlimited traffic and high speed."},
     "plans_feat2": {"ru": "📱 Устройства: 1 на «Базовой», до 3 на «Premium» — ключ один на все.", "en": "📱 Devices: 1 on Basic, up to 3 on Premium — one key for all."},
     "plans_feat3": {"ru": "🌍 Работает на всех устройствах: телефон, ноутбук, ТВ.", "en": "🌍 Works on every device: phone, laptop, TV."},
     "plan_from": {"ru": "от {price}", "en": "from {price}"},
     "plan_view": {
-        "ru": ("{badge}<b>{title}</b>\n\n⏳ Срок: <b>{days} {dd}</b>\n📱 Устройств: <b>{devices}</b> включено, можно докупить\n"
+        "ru": ("{badge}<b>{title}</b>\n\n⏳ Срок: <b>{days} {dd}</b>\n📱 Устройств включено: <b>{devices}</b>\n"
                "♾ Трафик: {traffic}{save}\n💰 Стоимость: <b>{price}</b>\n\n"
                "Нажмите «Оплатить» — откроется страница Rolly Pay. Доступны СБП, криптовалюта, Crypto Bot и xRocket. "
                "После оплаты ключ придет сюда автоматически."),
-        "en": ("{badge}<b>{title}</b>\n\n⏳ Period: <b>{days} {dd}</b>\n📱 Devices: <b>{devices}</b> included, more can be added\n"
+        "en": ("{badge}<b>{title}</b>\n\n⏳ Period: <b>{days} {dd}</b>\n📱 Devices included: <b>{devices}</b>\n"
                "♾ Traffic: {traffic}{save}\n💰 Price: <b>{price}</b>\n\n"
                "Tap “Pay” to open the Rolly Pay page. Available methods: SBP, cryptocurrency, Crypto Bot, and xRocket. "
                "Your key will arrive here automatically."),
@@ -219,8 +221,16 @@ T = {
         "en": "✅ Payment for the extra device was received. The access update is delayed — support has been notified.",
     },
     "no_sub_for_devices": {
-        "ru": "⛔ У вас нет активной подписки — сначала оформите тариф, потом можно докупить устройства.",
-        "en": "⛔ You have no active subscription — buy a plan first, then add devices.",
+        "ru": "⛔ Нет активной подписки. Дополнительные устройства доступны только на Premium.",
+        "en": "⛔ No active subscription. Extra device slots are available on Premium only.",
+    },
+    "device_addon_premium_only": {
+        "ru": "⛔ На Базовой доступно ровно 1 устройство. Докупить слоты можно только на Premium.",
+        "en": "⛔ Basic includes exactly 1 device. Extra slots can be purchased on Premium only.",
+    },
+    "device_addon_payment_review": {
+        "ru": "⚠️ Дополнительный слот не начислен. Поддержка уведомлена и проверит оплаченный заказ.",
+        "en": "⚠️ The extra slot was not added. Support has been notified to review the paid order.",
     },
     "devices_max": {"ru": "ℹ️ На вашем тарифе уже максимум устройств (<b>{max}</b>).",
                     "en": "ℹ️ Your plan already has the maximum number of devices (<b>{max}</b>)."},
@@ -315,23 +325,23 @@ T = {
         "ru": (f"🌴 <b>О сервисе {BRAND}</b>\n\n> ⚡ <b>Высокая скорость</b> и стабильное соединение без ограничений по трафику.\n"
                f"> 🔒 <b>Современное шифрование</b> - ваши данные под защитой.\n"
                f"> 📲 Работает на <b>iOS, Android, Windows, macOS</b> и роутерах.\n"
-               f"> 🔄 Устройств в тарифе: <b>1 на «Базовой» и 3 на «Premium»</b>, можно докупить.\n"
+               f"> 🔄 Устройств в тарифе: <b>1 на «Базовой» и 3 на «Premium»</b>; на Premium можно докупить до 5.\n"
                f"> 🛟 Поддержка отвечает лично, без ботов-автоответов.\n> 📄 Работаем по публичной оферте: условия и политика конфиденциальности — кнопки под этим текстом.\n\n⭐ <b>{BRAND}</b> - включил и пользуешься."),
         "en": (f"🌴 <b>About {BRAND}</b>\n\n> ⚡ <b>High speed</b> and a stable connection with unlimited traffic.\n"
                f"> 🔒 <b>Modern encryption</b> — your data stays protected.\n"
                f"> 📲 Works on <b>iOS, Android, Windows, macOS</b> and routers.\n"
-               f"> 🔄 Devices included: <b>1 on Basic, 3 on Premium</b>, more can be added.\n"
+               f"> 🔄 Devices included: <b>1 on Basic, 3 on Premium</b>; Premium can add up to 5 total.\n"
                f"> 🛟 Real human support, no auto-replies.\n> 📄 We operate under public Terms of Service; documents — buttons below this text.\n\n⭐ <b>{BRAND}</b> — connect and forget."),
     },
     "devices": {
-        "ru": ("📱 <b>Устройства</b>\n\n> 📦 Тариф «{plan}» - включено устройств: <b>{devices}</b>.\n"
-               f"> 💻 Можно докупить до <b>{DEVICES_MAX}</b> устройств.\n"
-               "> 🔑 Один ключ на все устройства - установите приложение и вставьте ключ.\n\n"
-               f"➕ Докупить 1 устройство - <b>{{price}}</b>"),
-        "en": ("📱 <b>Devices</b>\n\n> 📦 Plan «{plan}» - <b>{devices}</b> {dw} included.\n"
-               f"> 💻 Up to <b>{DEVICES_MAX}</b> devices can be added.\n"
+        "ru": ("📱 <b>Устройства Premium</b>\n\n> 📦 Включено устройств: <b>{devices}</b>.\n"
+               f"> 💻 Можно докупить до <b>{DEVICES_MAX}</b> всего.\n"
+               "> 🔑 Один ключ на все устройства — установите приложение и вставьте ключ.\n\n"
+               f"➕ Докупить 1 устройство — <b>{{price}}</b>"),
+        "en": ("📱 <b>Premium devices</b>\n\n> 📦 Devices included: <b>{devices}</b>.\n"
+               f"> 💻 Add slots up to <b>{DEVICES_MAX}</b> total.\n"
                "> 🔑 One key for all devices — install the app and paste the key.\n\n"
-               f"➕ Add 1 device - <b>{{price}}</b>"),
+               f"➕ Add 1 device — <b>{{price}}</b>"),
     },
     "cabinet": {"ru": "👤 <b>Личный кабинет</b>\n\n🌐 <a href=\"{url}\">{host}</a>\n\nТам можно управлять подпиской и устройствами.",
                 "en": "👤 <b>Dashboard</b>\n\n🌐 <a href=\"{url}\">{host}</a>\n\nManage your subscription and devices there."},
@@ -346,14 +356,13 @@ T = {
                "Send the link to a friend — they get a fast and convenient VPN, you get a bonus."),
     },
     "invite_bonus": {
-        "ru": f"\n🎁 За каждого друга, купившего подписку, вам <b>+{REFERRAL_BONUS_DAYS} "
-              f"{plural_ru(REFERRAL_BONUS_DAYS, 'день', 'дня', 'дней')}</b> доступа.",
-        "en": f"\n🎁 For every friend who buys a subscription you get <b>+{REFERRAL_BONUS_DAYS} "
-              f"{days_word('en', REFERRAL_BONUS_DAYS)}</b> of access.",
+        "ru": f"\n🎁 За каждую покупку друга — <b>+{REFERRAL_BONUS_DAYS} "
+              f"{plural_ru(REFERRAL_BONUS_DAYS, 'день', 'дня', 'дней')}</b>, если у вас есть активная платная подписка.",
+        "en": f"\n🎁 Get <b>+{REFERRAL_BONUS_DAYS} {days_word('en', REFERRAL_BONUS_DAYS)}</b> for each friend’s purchase while you have an active paid subscription.",
     },
     "invite_referrer_notify": {
-        "ru": "👥 По вашей ссылке зарегистрировался новый пользователь. Бонус начислим, когда он оформит подписку.",
-        "en": "👥 A new user signed up via your link. The bonus will be added when they buy a subscription.",
+        "ru": "👥 По вашей ссылке зарегистрировался новый пользователь. После его оплаты начислим +5 дней, если на этот момент у вас есть активная платная подписка.",
+        "en": "👥 A new user signed up via your link. After their purchase, you’ll get +5 days if you have an active paid subscription at that time.",
     },
     "my": {
         "ru": ("📱 <b>Моя подписка</b>\n\n> 📦 Тариф: <b>{plan}</b>\n> 📅 Действует до: <b>{expires}</b> (осталось {days} {dd})\n"

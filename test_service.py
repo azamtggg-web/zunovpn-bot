@@ -13,7 +13,6 @@ os.environ["REMNAWAVE_API_TOKEN"] = ""      # панель выключена �
 os.environ["REMNAWAVE_BASIC_SQUAD_UUID"] = ""
 os.environ["REMNAWAVE_LTE_SQUAD_UUID"] = ""
 os.environ["PROMO_ENABLED"] = "1"
-os.environ["REFERRAL_BONUS_DAYS"] = "5"
 os.environ["REFERRAL_INVITEE_BONUS_DAYS"] = "3"
 os.environ["VPN_LOCATION"] = "Стокгольм"
 if os.path.exists("/tmp/svc_test.db"):
@@ -25,8 +24,27 @@ import service  # noqa: E402
 import channel  # noqa: E402
 import screens  # noqa: E402
 import texts  # noqa: E402
+import keyboards as kb  # noqa: E402
 
 assert config.REFERRAL_INVITEE_BONUS_DAYS == 3 and config.PROMO_ENABLED
+assert config.REFERRAL_BONUS_DAYS == 5
+assert config.DEVICE_ADDON_PRICE == 49 and config.DEVICES_MAX == 5
+for plan_id in ("b30", "b60", "b90"):
+    assert config.plan_devices(plan_id) == config.plan_device_limit(plan_id) == 1
+for plan_id in ("p30", "p60", "p90"):
+    assert config.plan_devices(plan_id) == config.plan_device_limit(plan_id) == 3
+assert config.plan_device_limit("p30", 5) == 5
+assert config.plan_device_limit("p30", 8) == 5
+assert config.plan_device_limit("trial", 4) == 1
+assert not config.plan_allows_device_addons("b30") and config.plan_allows_device_addons("p30")
+basic_devices_kb = kb.devices("ru", "b30")
+premium_devices_kb = kb.devices("ru", "p30")
+assert all(button.callback_data != f"plan:{config.DEVICE_ADDON_ID}"
+           for row in basic_devices_kb.inline_keyboard for button in row)
+assert any(button.callback_data == f"plan:{config.DEVICE_ADDON_ID}"
+           for row in premium_devices_kb.inline_keyboard for button in row)
+assert "можно докупить" not in screens.tier_screen("ru", "basic").lower()
+assert "до <b>5</b>" in screens.tier_screen("ru", "premium")
 db.init()
 sent: list[tuple[int, str]] = []
 admins: list[str] = []
@@ -68,6 +86,7 @@ async def main() -> None:
 
     # ── 1) приглашающий покупает без промокода → 30 дней, никаких бонусов
     o1 = db.create_order(inviter, "b30", 69)
+    db.set_order_status(o1, "paid")
     await service.issue_key(bot, uid=inviter, plan_id="b30", order_id=o1, key_text="vless://a", key_file_id=None, admin_id=1)
     s1 = db.get_active_sub(inviter)
     d1 = round((db.parse(s1["expires_at"]) - db.utcnow()).total_seconds() / 86400)
@@ -79,6 +98,7 @@ async def main() -> None:
     assert db.create_promo("GIFT7", 7, 2, None, "тест")
     sent.clear(); admins.clear()
     o2 = db.create_order(friend, "b30", 69)
+    db.set_order_status(o2, "paid")
     db.set_order_promo(o2, "GIFT7", 7)
     await service.issue_key(bot, uid=friend, plan_id="b30", order_id=o2, key_text="vless://b", key_file_id=None, admin_id=1)
     s2 = db.get_active_sub(friend)
@@ -107,10 +127,25 @@ async def main() -> None:
     # ── 4) вторая покупка друга: приглашённому бонус — только один раз; пригласившему — ещё +5
     sent.clear()
     o3 = db.create_order(friend, "b30", 69)
+    db.set_order_status(o3, "paid")
     await service.issue_key(bot, uid=friend, plan_id="b30", order_id=o3, key_text="vless://b", key_file_id=None, admin_id=1)
     assert not any("Вам +3 дня" in t for _, t in sent), "бонус приглашённому должен быть одноразовым"
     assert any("начислено 5 дн." in t for _, t in sent)
     print("4) вторая покупка друга: +3 только один раз ✅, пригласившему снова +5 ✅")
+
+    # ── 4a) заказ без подтверждённой оплаты не начисляет бонусы, даже если помечен issued
+    unpaid_friend = 5000000012
+    db.upsert_user(U(unpaid_friend, "unpaid-friend"), ref_by=inviter)
+    unpaid_order = db.create_order(unpaid_friend, "b30", 69)
+    db.set_order_status(unpaid_order, "issued")  # paid_at остаётся пустым
+    inviter_expiry = db.get_active_sub(inviter)["expires_at"]
+    sent.clear(); admins.clear()
+    await service._referral_bonus(bot, unpaid_friend, unpaid_order, "b30")
+    assert db.get_active_sub(unpaid_friend) is None
+    assert db.get_active_sub(inviter)["expires_at"] == inviter_expiry
+    assert not db.kv_get(f"ref_invitee:{unpaid_friend}")
+    assert not sent and not admins
+    print("4a) issued без paid_at не считается реальной покупкой — +3/+5 не начислены ✅")
 
     # ── 5) исчерпанный промокод не привязывается к заказу на шаге оплаты (_attach_promo) → дней ровно по тарифу
     from handlers import user as huser
@@ -130,7 +165,12 @@ async def main() -> None:
     o5 = db.create_order(third, "b60", 119)
     huser._attach_promo(third, o5, " ok 5 ")
     assert db.get_order(o5)["promo_code"] == "OK5" and db.get_order(o5)["promo_days"] == 5
-    print("5) исчерпанный промокод отклонён на шаге оплаты, действительный — привязан ✅")
+    stale_addon_order = db.create_order(third, config.DEVICE_ADDON_ID, 99)
+    assert huser._find_open_order_at_price(third, config.DEVICE_ADDON_ID, 49) is None
+    assert db.get_order(stale_addon_order)["status"] == "expired"
+    current_addon_order = db.create_order(third, config.DEVICE_ADDON_ID, 49)
+    assert huser._find_open_order_at_price(third, config.DEVICE_ADDON_ID, 49)["id"] == current_addon_order
+    print("5) промокоды и устаревшая цена add-on обрабатываются корректно ✅")
 
     # ── 6) админ-карточка заказа показывает промокод
     print("6) order_brief:", service.order_brief(db.get_order(o2)).replace("\n", " | "))
@@ -269,13 +309,13 @@ async def main() -> None:
                for p in retry_panel.patches)
     print("9) retry после частичного сбоя и следующей покупки: срок не продлён повторно ✅")
 
-    # Доп. устройство тоже не начисляется повторно, если первый запрос панели завершился ошибкой.
+    # Premium: докупка идёт с 3 до 5, повтор после сбоя панели не начисляет слот дважды.
     class DeviceRetryPanel:
         def __init__(self, username, uid):
             self.user = {
                 "id": 41, "username": username, "status": "ACTIVE", "telegramId": uid,
-                "trafficLimitBytes": 20 * config.GB, "trafficLimitStrategy": "NO_RESET",
-                "hwidDeviceLimit": 1, "activeInternalSquads": ["old-squad"],
+                "trafficLimitBytes": 0, "trafficLimitStrategy": "NO_RESET",
+                "hwidDeviceLimit": 3, "activeInternalSquads": ["old-squad"],
                 "subscriptionUrl": "https://sub.dhost.cfd/device-client",
             }
             self.updates = 0
@@ -292,20 +332,72 @@ async def main() -> None:
 
     device_uid = 5000000007
     db.upsert_user(U(device_uid, "device-retry"))
-    await service.issue_key(bot, uid=device_uid, plan_id="b30", order_id=None,
+    await service.issue_key(bot, uid=device_uid, plan_id="p30", order_id=None,
                             key_text="manual://device", key_file_id=None, admin_id=1)
-    device_order = db.create_order(device_uid, config.DEVICE_ADDON_ID, 99, via="rollypay")
+    assert db.get_active_sub(device_uid)["devices"] == 3
     device_panel = DeviceRetryPanel(remnawave.username_for(device_uid), device_uid)
     remnawave.client = lambda: device_panel
-    assert await service.on_payment_paid(bot, device_order, "device-payment")
-    assert db.get_active_sub(device_uid)["devices"] == 2
+    device_order = db.create_order(device_uid, config.DEVICE_ADDON_ID, 49, via="rollypay")
+    assert not await service.on_payment_paid(bot, device_order, "device-payment")
+    assert db.get_active_sub(device_uid)["devices"] == 4
     assert db.get_order(device_order)["status"] == "paid"
     assert await service.on_payment_paid(bot, device_order, "device-payment")
-    assert db.get_active_sub(device_uid)["devices"] == 2
+    assert db.get_active_sub(device_uid)["devices"] == 4
     assert db.get_order(device_order)["status"] == "issued"
     assert device_panel.updates == 2
-    assert device_panel.user["activeInternalSquads"] == [remnawave.REMNAWAVE_BASIC_SQUAD_UUID]
-    print("10) повтор синхронизации доп. устройства: начисление ровно один раз ✅")
+    assert device_panel.user["hwidDeviceLimit"] == 4
+    assert device_panel.user["activeInternalSquads"] == [remnawave.REMNAWAVE_LTE_SQUAD_UUID]
+
+    second_device_order = db.create_order(device_uid, config.DEVICE_ADDON_ID, 49, via="rollypay")
+    assert await service.on_payment_paid(bot, second_device_order, "device-payment-2")
+    assert db.get_active_sub(device_uid)["devices"] == 5
+    assert device_panel.user["hwidDeviceLimit"] == 5
+    assert device_panel.user["activeInternalSquads"] == [remnawave.REMNAWAVE_LTE_SQUAD_UUID]
+    blocked_device_order = db.create_order(device_uid, config.DEVICE_ADDON_ID, 49, via="rollypay")
+    assert not await service.on_payment_paid(bot, blocked_device_order, "device-payment-3")
+    assert db.get_active_sub(device_uid)["devices"] == 5
+    assert db.get_order(blocked_device_order)["status"] == "rejected"
+
+    # Backend denies stale/forged Basic add-on callbacks and leaves Basic at exactly one device.
+    basic_device_uid = 5000000013
+    db.upsert_user(U(basic_device_uid, "basic-device"))
+    await service.issue_key(bot, uid=basic_device_uid, plan_id="b30", order_id=None,
+                            key_text="manual://basic-device", key_file_id=None, admin_id=1)
+    basic_device_order = db.create_order(basic_device_uid, config.DEVICE_ADDON_ID, 49, via="rollypay")
+    assert not await service.on_payment_paid(bot, basic_device_order, "basic-device-payment")
+    assert db.get_active_sub(basic_device_uid)["devices"] == 1
+    assert db.get_order(basic_device_order)["status"] == "rejected"
+
+    # Migrate an old Basic row that still stored >1: both SQLite and panel are corrected to 1.
+    basic_legacy_uid = 5000000014
+    db.upsert_user(U(basic_legacy_uid, "basic-legacy-devices"))
+    db.create_or_extend_sub(basic_legacy_uid, "b30", 30, 2, None, "manual://legacy-basic", None)
+
+    class BasicMigrationPanel:
+        def __init__(self):
+            self.user = {
+                "id": 42, "username": remnawave.username_for(basic_legacy_uid),
+                "status": "ACTIVE", "telegramId": basic_legacy_uid,
+                "subscriptionUrl": "https://sub.dhost.cfd/basic-legacy",
+                "activeInternalSquads": ["old-squad"], "hwidDeviceLimit": 2,
+            }
+            self.patches = []
+
+        async def get_user(self, name):
+            return dict(self.user)
+
+        async def update_user(self, user_id, fields):
+            self.patches.append(dict(fields))
+            self.user.update(fields)
+            return dict(self.user)
+
+    basic_migration_panel = BasicMigrationPanel()
+    remnawave.client = lambda: basic_migration_panel
+    assert not await service.grant_device(bot, basic_legacy_uid, order_id=None, admin_id=1)
+    assert db.get_active_sub(basic_legacy_uid)["devices"] == 1
+    assert basic_migration_panel.user["hwidDeviceLimit"] == 1
+    assert basic_migration_panel.user["activeInternalSquads"] == [remnawave.REMNAWAVE_BASIC_SQUAD_UUID]
+    print("10) Basic=1, Premium 3→5; LTE retained, retries/max-limit enforced, old Basic normalized ✅")
 
     fake_panel = FakePanel()
     remnawave.client = lambda: fake_panel
@@ -339,9 +431,10 @@ async def main() -> None:
     assert fake_panel.resets == 1
     assert fake_panel.extended[-1] == (17, 30)
     config.HYSTERIA2_HOST = config.HYSTERIA2_DE_HOST = ""
-    await service.grant_device(bot, prem, order_id=None, admin_id=1)
-    assert fake_panel.patches[-1]["hwidDeviceLimit"] == 2
-    print("11) Remnawave: продление, лимиты/устройства, add-on и Hysteria2 Premium ✅")
+    assert not await service.grant_device(bot, prem, order_id=None, admin_id=1)
+    assert db.get_active_sub(prem)["devices"] == 1
+    assert fake_panel.patches[-1]["hwidDeviceLimit"] == 1
+    print("11) Remnawave: upgrade/downgrade нормализует лимит; Basic-докупка отклонена ✅")
 
     # ── 12) новый Basic-клиент создаётся с точными полями API v3
     class FakeNewPanel:
@@ -376,7 +469,7 @@ async def main() -> None:
     assert new_panel.created["description"] == f"tg:{new_uid}"
     print("12) создание Basic-пользователя и сохранение subscriptionUrl ✅")
 
-    # ── 13) Trial / legacy and referral bonuses always reconcile one correct internal squad ──
+    # ── 13) referral credit requires a real paid order; inviter needs an active paid Basic/Premium sub ──
     class ReferralPanel:
         def __init__(self):
             self.users = {}
@@ -434,21 +527,35 @@ async def main() -> None:
     lte_squad = remnawave.REMNAWAVE_LTE_SQUAD_UUID
 
     def make_sub(uid, plan_id):
+        """Free/trial/legacy local row, intentionally without a paid order."""
         return db.create_or_extend_sub(uid, plan_id, 30, config.plan_devices(plan_id),
                                        None, None, None)
+
+    def make_paid_sub(uid, plan_id):
+        """Create a real paid+issued order and the matching active subscription row."""
+        plan = config.PLAN_BY_ID[plan_id]
+        order_id = db.create_order(uid, plan_id, plan.price)
+        db.set_order_status(order_id, "paid")
+        sub, already_applied = db.create_or_extend_sub_once(
+            uid, plan_id, plan.days, config.plan_device_limit(plan_id), order_id, None, None
+        )
+        assert not already_applied and sub
+        db.set_order_status(order_id, "issued")
+        return sub, order_id
 
     async def check_referrer_bonus(referrer_uid, plan_id, existing_squads, expected_squad):
         buyer_uid = referrer_uid + 100000
         db.upsert_user(U(referrer_uid, f"referrer-{referrer_uid}"))
         db.upsert_user(U(buyer_uid, f"buyer-{buyer_uid}"), ref_by=referrer_uid)
-        sub = make_sub(referrer_uid, plan_id)
-        order_id = db.create_order(buyer_uid, "b30", 69)
+        ref_sub, _ = make_paid_sub(referrer_uid, plan_id)
+        _, buyer_order = make_paid_sub(buyer_uid, "b30")
+        db.kv_set(f"ref_invitee:{buyer_uid}", "already-awarded")  # isolate inviter +5 from invitee +3
         if existing_squads is not None:
             referral_panel.add_user(referrer_uid, existing_squads)
-        before = db.parse(sub["expires_at"])
+        before = db.parse(ref_sub["expires_at"])
         creates_before, patches_before = len(referral_panel.created), len(referral_panel.patches)
 
-        await service._referral_bonus(bot, buyer_uid, order_id, "b30")
+        await service._referral_bonus(bot, buyer_uid, buyer_order, "b30")
 
         updated_sub = db.get_active_sub(referrer_uid)
         assert db.parse(updated_sub["expires_at"]) == before + timedelta(days=5)
@@ -460,14 +567,12 @@ async def main() -> None:
             assert referral_panel.patches[-1]["activeInternalSquads"] == [expected_squad]
         assert referral_panel.users[remnawave.username_for(referrer_uid)]["activeInternalSquads"] == [expected_squad]
 
-    # +5: Basic, Premium, trial/legacy Default-Squad, plus missing panel users.
+    # A paid Basic referrer stays Basic; Premium referrers (including a missing panel user) stay LTE.
     await check_referrer_bonus(5010000101, "b30", ["old-default-squad"], basic_squad)
     await check_referrer_bonus(5010000111, "p60", ["old-default-squad"], lte_squad)
-    await check_referrer_bonus(5010000121, "trial", ["old-default-squad"], basic_squad)
-    await check_referrer_bonus(5010000131, "legacy-plan", None, basic_squad)
     await check_referrer_bonus(5010000141, "p30", None, lte_squad)
 
-    # Trial provisioning is explicitly Basic on both POST (new panel user) and PATCH (legacy user).
+    # Trial provisioning remains explicitly Basic on both POST (new panel user) and PATCH (legacy user).
     trial_uid = 5010000301
     db.upsert_user(U(trial_uid, "trial-new"))
     trial_sub = make_sub(trial_uid, "trial")
@@ -479,13 +584,13 @@ async def main() -> None:
     referral_panel.add_user(trial_patch_uid, ["old-default-squad"])
     await service._panel_provision(trial_patch_uid, trial_patch_sub)
     assert referral_panel.patches[-1]["activeInternalSquads"] == [basic_squad]
+    assert referral_panel.patches[-1]["hwidDeviceLimit"] == 1
 
     async def check_invitee_bonus(invitee_uid, plan_id, existing_squads, expected_squad):
         inviter_uid = invitee_uid + 200000
-        db.upsert_user(U(inviter_uid, f"inviter-{inviter_uid}"))
+        db.upsert_user(U(inviter_uid, f"inviter-{inviter_uid}"))  # ineligible inviter: tests invitee +3 path
         db.upsert_user(U(invitee_uid, f"invitee-{invitee_uid}"), ref_by=inviter_uid)
-        sub = make_sub(invitee_uid, plan_id)
-        order_id = db.create_order(invitee_uid, plan_id, config.PLAN_BY_ID[plan_id].price)
+        sub, order_id = make_paid_sub(invitee_uid, plan_id)
         if existing_squads is not None:
             referral_panel.add_user(invitee_uid, existing_squads)
         before = db.parse(sub["expires_at"])
@@ -507,19 +612,47 @@ async def main() -> None:
     await check_invitee_bonus(5010000201, "b60", None, basic_squad)
     await check_invitee_bonus(5010000211, "p90", ["old-default-squad"], lte_squad)
 
-    # No active local subscription keeps the existing admin fallback (no phantom dates or empty squad PATCH).
-    no_sub_referrer, no_sub_buyer = 5010000401, 5010100401
-    db.upsert_user(U(no_sub_referrer, "no-sub-referrer"))
-    db.upsert_user(U(no_sub_buyer, "no-sub-buyer"), ref_by=no_sub_referrer)
-    no_sub_order = db.create_order(no_sub_buyer, "b30", 69)
+    # Pending/unpaid purchase is not a referral event, even for a fully paid inviter.
+    unpaid_referrer, unpaid_buyer = 5010000391, 5010100391
+    db.upsert_user(U(unpaid_referrer, "unpaid-referrer"))
+    db.upsert_user(U(unpaid_buyer, "unpaid-buyer"), ref_by=unpaid_referrer)
+    paid_ref_sub, _ = make_paid_sub(unpaid_referrer, "p30")
+    unpaid_order = db.create_order(unpaid_buyer, "b30", config.PLAN_BY_ID["b30"].price)
+    ref_expiry_before = paid_ref_sub["expires_at"]
     creates_before, patches_before, admins_before = (
         len(referral_panel.created), len(referral_panel.patches), len(admins)
     )
-    await service._referral_bonus(bot, no_sub_buyer, no_sub_order, "b30")
-    assert db.get_active_sub(no_sub_referrer) is None
+    await service._referral_bonus(bot, unpaid_buyer, unpaid_order, "b30")
+    assert db.get_active_sub(unpaid_referrer)["expires_at"] == ref_expiry_before
+    assert db.get_active_sub(unpaid_buyer) is None
+    assert not db.kv_get(f"ref_invitee:{unpaid_buyer}")
     assert len(referral_panel.created) == creates_before and len(referral_panel.patches) == patches_before
-    assert len(admins) == admins_before + 1
-    print("13) referrals: +5/+3 preserve Basic/LTE; trial/legacy/new panel users use the right squad ✅")
+    assert len(admins) == admins_before
+
+    # No sub, trial, legacy and free Basic rows are not active paid subscriptions: no +5, extension or panel sync.
+    ineligible_cases = [(5010000401, "none"), (5010000411, "trial"),
+                        (5010000421, "legacy-plan"), (5010000431, "b30")]
+    for referrer_uid, state in ineligible_cases:
+        buyer_uid = referrer_uid + 100000
+        db.upsert_user(U(referrer_uid, f"ineligible-{state}-{referrer_uid}"))
+        db.upsert_user(U(buyer_uid, f"paid-buyer-{buyer_uid}"), ref_by=referrer_uid)
+        ref_sub = make_sub(referrer_uid, state) if state != "none" else None
+        _, buyer_order = make_paid_sub(buyer_uid, "b30")
+        db.kv_set(f"ref_invitee:{buyer_uid}", "already-awarded")
+        if ref_sub:
+            referral_panel.add_user(referrer_uid, ["old-default-squad"])
+        before_expiry = ref_sub["expires_at"] if ref_sub else None
+        creates_before, patches_before, admins_before = (
+            len(referral_panel.created), len(referral_panel.patches), len(admins)
+        )
+
+        await service._referral_bonus(bot, buyer_uid, buyer_order, "b30")
+
+        assert (db.get_active_sub(referrer_uid)["expires_at"] if ref_sub else
+                db.get_active_sub(referrer_uid)) == before_expiry
+        assert len(referral_panel.created) == creates_before and len(referral_panel.patches) == patches_before
+        assert len(admins) == admins_before + 1  # keep the admin fallback; never create/extend the referrer
+    print("13) рефералы: +5 только после paid order и активной платной подписки; trial/legacy/free — без продления ✅")
 
     config.HYSTERIA2_HOST, config.HYSTERIA2_DE_HOST = "138.124.79.69", "147.45.39.188"
     print("\nВСЕ ПРОВЕРКИ ПРОЙДЕНЫ")

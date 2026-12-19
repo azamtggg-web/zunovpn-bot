@@ -193,10 +193,15 @@ def renew(lang: str) -> InlineKeyboardMarkup:
     return mk([[ib(txt, "plans", "primary")]])
 
 
-def devices(lang: str) -> InlineKeyboardMarkup:
-    txt = (f"➕ Докупить 1 устройство · {money(DEVICE_ADDON_PRICE)}" if lang == "ru"
-           else f"➕ Add 1 device · {money(DEVICE_ADDON_PRICE)}")
-    return mk([[ib(txt, f"plan:{DEVICE_ADDON_ID}", "primary")], back(lang)])
+def devices(lang: str, plan_id: str | None = None) -> InlineKeyboardMarkup:
+    """Клавиатура докупки слота; кнопка отсутствует для не-Premium тарифов."""
+    from config import plan_allows_device_addons
+    rows = []
+    if plan_id is not None and plan_allows_device_addons(plan_id):
+        txt = (f"➕ Докупить 1 устройство · {money(DEVICE_ADDON_PRICE)}" if lang == "ru"
+               else f"➕ Add 1 device · {money(DEVICE_ADDON_PRICE)}")
+        rows.append([ib(txt, f"plan:{DEVICE_ADDON_ID}", "primary")])
+    return mk(rows + [back(lang)])
 
 
 def cabinet(url: str, lang: str) -> InlineKeyboardMarkup:

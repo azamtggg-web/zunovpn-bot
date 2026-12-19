@@ -489,6 +489,17 @@ def add_days(uid: int, days: int) -> None:
            iso(parse(cur["expires_at"]) + timedelta(days=days)), cur["id"])
 
 
+def set_active_sub_devices(uid: int, devices: int) -> int | None:
+    """Установить число устройств активной подписки; используется для приведения старых строк к лимитам тарифа."""
+    cur = get_active_sub(uid)
+    if not cur:
+        return None
+    devices = max(1, int(devices))
+    if int(cur["devices"]) != devices:
+        _q("UPDATE subs SET devices=? WHERE id=?", devices, cur["id"])
+    return devices
+
+
 def add_devices(uid: int, delta: int = 1, maximum: int | None = None) -> int | None:
     """Возвращает новое число устройств или None, если активной подписки нет."""
     cur = get_active_sub(uid)

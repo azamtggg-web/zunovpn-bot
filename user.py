@@ -6,14 +6,18 @@ from pathlib import Path
 
 from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramAPIError
-from aiogram.filters import BaseFilter, Command, CommandStart
+from aiogram.filters import BaseFilter, Command, CommandStart, StateFilter
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, ChatMemberUpdated, FSInputFile, Message, ReplyKeyboardRemove
 
+import channel
 import config
 import db
 import keyboards as kb
 import legal
 import payments
+import remnawave
 import screens
 import service
 import texts
@@ -36,6 +40,39 @@ class NotBanned(BaseFilter):
 
 router.message.filter(NotBanned())
 router.callback_query.filter(NotBanned())
+
+_pending_promo: dict[int, str] = {}   # uid -> промокод, выбранный на карточке тарифа (до нажатия «Оплатить»)
+
+
+class PromoStates(StatesGroup):
+    enter = State()   # ждём от пользователя текст промокода
+
+
+def _promo_for(uid: int) -> tuple[str, int] | None:
+    """(код, дней) для карточки тарифа — если пользователь выбрал промокод и тот ещё существует."""
+    code = _pending_promo.get(uid)
+    p = db.get_promo(code) if code else None
+    return (code, int(p["days"])) if p else None
+
+
+def _attach_promo(uid: int, oid: int, code: str | None) -> None:
+    """Привязать промокод к только что созданному/найденному заказу. Недействительный — молча снять."""
+    code = db.normalize_promo(code) if code else None
+    p = db.get_promo(code) if code else None
+    if p and not db.promo_error(code, uid):
+        db.set_order_promo(oid, code, int(p["days"]))
+    else:
+        db.set_order_promo(oid, None, 0)
+
+
+def _find_open_order_at_price(uid: int, plan_id: str, price: int):
+    """Do not reuse an open invoice created at a previous tariff/add-on price."""
+    order = db.find_open_order(uid, plan_id)
+    if order and int(order["amount"]) != int(price):
+        # Keep any late payment tied to its original amount/order; create a fresh order below.
+        db.set_order_status(int(order["id"]), "expired")
+        return None
+    return order
 
 
 def L(uid: int) -> str:
@@ -61,6 +98,7 @@ async def remove_reply_kb(bot: Bot, chat_id: int) -> None:
 
 async def send_key(bot: Bot, chat_id: int, uid: int, lang: str) -> None:
     """Ключ отдельным сообщением-кодом: у такого сообщения Telegram показывает кнопку «копировать»."""
+    await service.refresh_key(uid)
     key = screens.key_message(uid)
     if key:
         await bot.send_message(chat_id, texts.t(lang, "key_header"))
@@ -116,9 +154,12 @@ async def show_devices(bot: Bot, uid: int, lang: str) -> None:
     sub = db.get_active_sub(uid)
     if not sub:
         return await bot.send_message(uid, texts.t(lang, "no_sub_for_devices"))
-    if sub["devices"] >= DEVICES_MAX:
+    limit = config.plan_device_limit(sub["plan_id"], sub["devices"])
+    if not config.plan_allows_device_addons(sub["plan_id"]):
+        return await bot.send_message(uid, texts.t(lang, "device_addon_premium_only"))
+    if limit >= DEVICES_MAX:
         return await bot.send_message(uid, texts.t(lang, "devices_max", max=DEVICES_MAX))
-    await bot.send_message(uid, screens.devices_screen(uid, lang), reply_markup=kb.devices(lang),
+    await bot.send_message(uid, screens.devices_screen(uid, lang), reply_markup=kb.devices(lang, sub["plan_id"]),
                            disable_web_page_preview=True)
 
 
@@ -270,11 +311,40 @@ def _int(s: str) -> int | None:
         return None
 
 
+@router.message(StateFilter(PromoStates.enter), Command("cancel"))
+async def promo_cancel(m: Message, state: FSMContext, bot: Bot):
+    data = await state.get_data()
+    await state.clear()
+    await _back_to_plan(bot, m.from_user.id, L(m.from_user.id), data.get("plan_id"), data.get("card_msg_id"))
+
+
+@router.message(StateFilter(PromoStates.enter), F.text & ~F.text.startswith("/"))
+async def promo_got(m: Message, state: FSMContext, bot: Bot):
+    """Пользователь прислал промокод: проверяем и возвращаемся к карточке тарифа."""
+    uid, lang = m.from_user.id, L(m.from_user.id)
+    data = await state.get_data()
+    code = db.normalize_promo(m.text or "")
+    err = db.promo_error(code, uid)
+    if err:
+        return await m.answer(texts.t(lang, f"promo_bad_{err}"))
+    p = db.get_promo(code)
+    _pending_promo[uid] = code
+    await state.clear()
+    try:
+        await m.delete()   # код не остаётся в истории чата
+    except TelegramAPIError:
+        pass
+    await _back_to_plan(bot, uid, lang, data.get("plan_id"), data.get("card_msg_id"))
+    log.info("promo %s applied to pending by %s (+%s days)", code, uid, p["days"])
+
+
 @router.message(F.text & ~F.text.startswith("/"))
-async def msg_any(m: Message, bot: Bot):
+async def msg_any(m: Message, bot: Bot, state: FSMContext):
     """Любой текст от пользователя — обращение в поддержку: копируется админам (без публичного ника),
     админ отвечает кнопкой «✉️ Ответить», ответ приходит пользователю сюда же."""
     uid = m.from_user.id
+    if await state.get_state():   # пользователь отвечает на вопрос бота (промокод и т. п.) — это не поддержка
+        return
     if uid in config.ADMIN_IDS:
         return await m.answer(texts.ADMIN_TEXT_HINT, disable_web_page_preview=True)
     lang = L(uid)
@@ -316,9 +386,39 @@ async def cb_menu(cb: CallbackQuery, bot: Bot):
     await edit(cb, screens.main_screen(cb.from_user.id, lang), kb.main_inline(lang, cb.from_user.id))
 
 
+_pending_buy: dict[int, str] = {}   # uid -> plan_id: что человек пытался оплатить, когда упёрся в подписку
+
+
+
+@router.callback_query(F.data == "chcheck")
+async def cb_chcheck(cb: CallbackQuery, bot: Bot):
+    """«✅ Я подписался» — перепроверяем подписку на канал и возвращаем туда, где человек остановился."""
+    uid, lang = cb.from_user.id, L(cb.from_user.id)
+    if await channel.is_subscribed(bot, uid):
+        db.set_channel_ok(uid, True)
+        try:
+            await cb.message.edit_reply_markup(reply_markup=None)
+        except TelegramAPIError:
+            pass
+        await cb.answer(texts.t(lang, "channel_thanks"))
+        pid = _pending_buy.pop(uid, None)
+        if pid and pid in PLAN_BY_ID:   # возвращаем к оплате того же тарифа
+            await bot.send_message(uid, texts.t(lang, "channel_back_to_pay"),
+                                   disable_web_page_preview=True)
+            await bot.send_message(uid, screens.plan_screen(lang, pid),
+                                   reply_markup=kb.plan_confirm(lang, pid, _promo_for(uid)),
+                                   disable_web_page_preview=True)
+        else:
+            await send_main(bot, uid)
+    else:
+        await cb.answer(texts.t(lang, "channel_still"), show_alert=True)
+
+
 @router.callback_query(F.data == "plans")
-async def cb_plans(cb: CallbackQuery):
-    await edit(cb, screens.plans_screen(L(cb.from_user.id)), kb.plans(L(cb.from_user.id)))
+async def cb_plans(cb: CallbackQuery, bot: Bot):
+    # цены и описание тарифов открыты всем — подписка на канал требуется только на шаге оплаты
+    lang = L(cb.from_user.id)
+    await edit(cb, screens.plans_screen(lang), kb.plans(lang))
 
 
 @router.callback_query(F.data.startswith("tier:"))
@@ -336,9 +436,16 @@ async def cb_plan(cb: CallbackQuery):
     if pid != DEVICE_ADDON_ID and pid not in PLAN_BY_ID:
         return await cb.answer("Недоступно", show_alert=True)
     lang = L(cb.from_user.id)
-    if pid == DEVICE_ADDON_ID and not db.get_active_sub(cb.from_user.id):
-        return await cb.answer(texts.t(lang, "no_sub_for_devices"), show_alert=True)
-    await edit(cb, screens.plan_screen(lang, pid), kb.plan_confirm(lang, pid))
+    if pid == DEVICE_ADDON_ID:
+        sub = db.get_active_sub(cb.from_user.id)
+        if not sub:
+            return await cb.answer(texts.t(lang, "no_sub_for_devices"), show_alert=True)
+        limit = config.plan_device_limit(sub["plan_id"], sub["devices"])
+        if not config.plan_allows_device_addons(sub["plan_id"]):
+            return await cb.answer(texts.t(lang, "device_addon_premium_only"), show_alert=True)
+        if limit >= DEVICES_MAX:
+            return await cb.answer(texts.t(lang, "devices_max", max=DEVICES_MAX), show_alert=True)
+    await edit(cb, screens.plan_screen(lang, pid), kb.plan_confirm(lang, pid, _promo_for(cb.from_user.id)))
 
 
 @router.callback_query(F.data.startswith("buy:"))
@@ -347,6 +454,18 @@ async def cb_buy(cb: CallbackQuery, bot: Bot):
     uid = cb.from_user.id
     lang = L(uid)
     if pid == DEVICE_ADDON_ID:
+        sub = db.get_active_sub(uid)
+        if not sub:
+            return await cb.answer(texts.t(lang, "no_sub_for_devices"), show_alert=True)
+        limit = config.plan_device_limit(sub["plan_id"], sub["devices"])
+        if not config.plan_allows_device_addons(sub["plan_id"]):
+            return await cb.answer(texts.t(lang, "device_addon_premium_only"), show_alert=True)
+        if limit >= DEVICES_MAX:
+            return await cb.answer(texts.t(lang, "devices_max", max=DEVICES_MAX), show_alert=True)
+    if not await channel.require(bot, uid, lang, force=True):
+        _pending_buy[uid] = pid      # запоминаем, что оплачивали — вернём сюда после подписки
+        return await cb.answer()
+    if pid == DEVICE_ADDON_ID:
         title, price = "+1 устройство", DEVICE_ADDON_PRICE
     else:
         plan = PLAN_BY_ID.get(pid)
@@ -354,9 +473,12 @@ async def cb_buy(cb: CallbackQuery, bot: Bot):
             return await cb.answer("Недоступно", show_alert=True)
         title, price = plan.title, plan.price
 
+    code = None if pid == DEVICE_ADDON_ID else _pending_promo.pop(uid, None)   # промокод — только для тарифов
+
     if ROLLY_ENABLED:
-        order = db.find_open_order(uid, pid)
+        order = _find_open_order_at_price(uid, pid, price)
         oid = order["id"] if order else db.create_order(uid, pid, price, via="rollypay")
+        _attach_promo(uid, oid, code)
         order = db.get_order(oid)
         await cb.answer("…" if lang != "ru" else "Создаём платеж…")
         resp = await payments.create_payment(amount=price, order_id=f"{BRAND.lower()}-{oid}",
@@ -370,10 +492,61 @@ async def cb_buy(cb: CallbackQuery, bot: Bot):
             db.set_payment_id(oid, pay_id)
         return await edit(cb, screens.pay_url_screen(lang, order), kb.pay_url(lang, oid, resp["pay_url"], price))
 
-    order = db.find_open_order(uid, pid)
+    order = _find_open_order_at_price(uid, pid, price)
     oid = order["id"] if order else db.create_order(uid, pid, price, via="manual")
+    _attach_promo(uid, oid, code)
     order = db.get_order(oid)
     await edit(cb, screens.manual_pay_screen(lang, order), kb.manual_pay(lang, oid))
+
+
+# ── промокод на карточке тарифа ──
+async def _back_to_plan(bot: Bot, uid: int, lang: str, pid: str | None, msg_id: int | None) -> None:
+    """Вернуть карточку тарифа (с учётом выбранного промокода) вместо вопроса про промокод."""
+    if not pid or pid not in PLAN_BY_ID:
+        return await send_main(bot, uid)
+    markup = kb.plan_confirm(lang, pid, _promo_for(uid))
+    if msg_id:
+        try:
+            return await bot.edit_message_text(screens.plan_screen(lang, pid), chat_id=uid, message_id=msg_id,
+                                               reply_markup=markup, disable_web_page_preview=True)
+        except TelegramAPIError:
+            pass
+    await bot.send_message(uid, screens.plan_screen(lang, pid), reply_markup=markup, disable_web_page_preview=True)
+
+
+@router.callback_query(F.data.startswith("promo:ask:"))
+async def cb_promo_ask(cb: CallbackQuery, state: FSMContext):
+    """«🏷 Промокод» на карточке тарифа → просим прислать код сообщением."""
+    uid, lang = cb.from_user.id, L(cb.from_user.id)
+    pid = cb.data.split(":", 2)[2]
+    if pid not in PLAN_BY_ID:
+        return await cb.answer()
+    await state.set_state(PromoStates.enter)
+    await state.update_data(plan_id=pid, card_msg_id=cb.message.message_id)
+    await edit(cb, texts.t(lang, "promo_enter_prompt"), kb.promo_enter(lang))
+
+
+@router.callback_query(F.data.startswith("promo:clear:"))
+async def cb_promo_clear(cb: CallbackQuery):
+    """Кнопка с уже выбранным промокодом — нажатие убирает его."""
+    uid, lang = cb.from_user.id, L(cb.from_user.id)
+    pid = cb.data.split(":", 2)[2]
+    _pending_promo.pop(uid, None)
+    try:
+        await cb.message.edit_text(screens.plan_screen(lang, pid), reply_markup=kb.plan_confirm(lang, pid, None),
+                                   disable_web_page_preview=True)
+    except Exception:  # noqa: BLE001
+        pass
+    await cb.answer(texts.t(lang, "promo_cleared"))
+
+
+@router.callback_query(F.data == "promo:cancel", StateFilter(PromoStates.enter))
+async def cb_promo_cancel(cb: CallbackQuery, state: FSMContext, bot: Bot):
+    data = await state.get_data()
+    await state.clear()
+    await _back_to_plan(bot, cb.from_user.id, L(cb.from_user.id), data.get("plan_id"), data.get("card_msg_id"))
+
+
 
 
 @router.callback_query(F.data.startswith("check:"))
@@ -385,7 +558,14 @@ async def cb_check(cb: CallbackQuery, bot: Bot):
     order = db.get_order(oid)
     if not order or order["user_id"] != cb.from_user.id:
         return await cb.answer("—", show_alert=True)
-    if order["status"] in ("paid", "issued"):
+    if order["status"] == "issued":
+        return await cb.answer("✅" if lang != "ru" else "Оплата уже получена ✅")
+    if order["status"] == "paid":
+        if remnawave.enabled():
+            await cb.answer("🔄" if lang != "ru" else "Повторяем выдачу доступа…")
+            service.schedule(service.on_payment_paid(bot, oid, order["payment_id"]))
+            await edit(cb, texts.t(lang, "paid_wait_key", oid=oid))
+            return
         return await cb.answer("✅" if lang != "ru" else "Оплата уже получена ✅")
     if not order["payment_id"]:
         return await cb.answer("…" if lang != "ru" else "Платёж ещё не создавался — нажмите «Оплатить»", show_alert=True)
