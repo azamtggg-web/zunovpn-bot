@@ -11,6 +11,7 @@ import aiohttp
 
 from config import (
     PLAN_BY_ID,
+    TRIAL_PLAN_ID,
     REMNAWAVE_API_TOKEN,
     REMNAWAVE_BASIC_SQUAD_UUID,
     REMNAWAVE_LTE_SQUAD_UUID,
@@ -42,8 +43,10 @@ def enabled() -> bool:
 
 
 def squad_uuid_for_plan(plan_id: str | None) -> str:
-    """Выбрать сквад: paid Premium → LTE; Basic, trial и старые/неизвестные тарифы → Basic."""
+    """Paid Premium and 48h trial → LTE; referral Basic and legacy plans → Basic."""
     normalized = str(plan_id or "").strip().lower()
+    if normalized == TRIAL_PLAN_ID:
+        return REMNAWAVE_LTE_SQUAD_UUID
     if normalized == "trial":
         return REMNAWAVE_BASIC_SQUAD_UUID
     plan = PLAN_BY_ID.get(normalized)

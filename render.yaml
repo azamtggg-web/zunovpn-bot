@@ -8,7 +8,37 @@ services:
     buildCommand: pip install -r requirements.txt
     startCommand: python3 bot.py
     envVars:
+      # Required secrets/IDs: fill these in Render Environment before the first deploy.
+      - key: BOT_TOKEN
+        sync: false
+      - key: ADMIN_IDS
+        sync: false
+      - key: REMNAWAVE_API_TOKEN
+        sync: false
       - key: PYTHON_VERSION
         value: 3.12.7
       - key: PYTHONUNBUFFERED
         value: "1"
+      # Fill these two in Render with the channel's numeric/supergroup ID and invite URL (values not provided here).
+      - key: REQUIRED_CHANNEL_ID
+        sync: false
+      - key: REQUIRED_CHANNEL_URL
+        sync: false
+      - key: REQUIRE_CHANNEL_SUB
+        value: "0"
+      - key: PARTNERS_USERNAME
+        value: SupporrtZonaVpn
+      - key: STARS_PRICE_B30
+        value: "59"
+      - key: STARS_PRICE_B60
+        value: "99"
+      - key: STARS_PRICE_B90
+        value: "129"
+      - key: STARS_PRICE_P30
+        value: "99"
+      - key: STARS_PRICE_P60
+        value: "179"
+      - key: STARS_PRICE_P90
+        value: "249"
+      - key: STARS_DEVICE_ADDON_PRICE
+        value: "39"

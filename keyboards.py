@@ -1,11 +1,13 @@
 # -*- coding: utf-8 -*-
 """Клавиатуры. Нижней (reply) клавиатуры нет — все кнопки инлайн, внутри сообщений.
 С Bot API 9.4 кнопки красятся: primary (синяя), success (зелёная), danger (красная)."""
+from urllib.parse import quote
+
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 import config
 import db
-from config import ADMIN_IDS, CABINET_URL, CURRENCY, DEVICE_ADDON_ID, DEVICE_ADDON_PRICE, LANGS, PLAN_BY_ID, PLAN_TITLE_EN, PLANS, TIER_BY_PLAN
+from config import ADMIN_IDS, CABINET_URL, CURRENCY, DEVICE_ADDON_ID, DEVICE_ADDON_PRICE, LANGS, PLAN_BY_ID, PLAN_TITLE_EN, PLANS, TIER_BY_PLAN, STARS_DEVICE_ADDON_PRICE, STARS_PRICE_BY_PLAN
 from texts import days_word, t
 import legal
 
@@ -14,10 +16,12 @@ LABELS = {
     "ru": {"buy": "💳 Купить подписку", "connect": "🔁 Подключиться", "devices": "💻 Устройства",
            "invite": "👥 Пригласить", "support": "🎧 Поддержка", "cabinet": "👤 Личный кабинет",
            "about": "🌳 О сервисе", "lang": "🌐 Язык", "my": "📱 Моя подписка",
+           "trial": "🎁 Попробовать бесплатно", "partners": "🤝 Сотрудничество",
            "offer": "📄 Оферта", "privacy": "🔒 Конфиденциальность"},
     "en": {"buy": "💳 Buy subscription", "connect": "🔁 Connect", "devices": "💻 Devices",
            "invite": "👥 Invite", "support": "🎧 Support", "cabinet": "👤 Dashboard",
            "about": "🌳 About", "lang": "🌐 Language", "my": "📱 My subscription",
+           "trial": "🎁 Try for free", "partners": "🤝 Partnership",
            "offer": "📄 Terms", "privacy": "🔒 Privacy"},
 }
 
@@ -60,15 +64,54 @@ def channel_gate(lang: str) -> InlineKeyboardMarkup:
     return mk(rows)
 
 
+def trial_gate(lang: str) -> InlineKeyboardMarkup:
+    rows = []
+    if config.REQUIRED_CHANNEL_URL:
+        rows.append([InlineKeyboardButton(
+            text="📢 Подписаться на канал" if lang == "ru" else "📢 Subscribe to channel",
+            url=config.REQUIRED_CHANNEL_URL,
+        )])
+    rows.append([ib("✅ Проверить подписку" if lang == "ru" else "✅ Check subscription",
+                    "trial:check", "primary")])
+    rows.append(back(lang))
+    return mk(rows)
+
+
+def partners(lang: str) -> InlineKeyboardMarkup:
+    message = ("Здравствуйте! Хочу обсудить сотрудничество с @ZunooVPN_bot.\n"
+               "Ссылка на площадку: \nОхваты: \nФормат и условия: ")
+    url = f"https://t.me/{config.PARTNERS_USERNAME}?text={quote(message, safe='')}"
+    title = "✉️ Написать менеджеру" if lang == "ru" else "✉️ Message the manager"
+    return mk([[InlineKeyboardButton(text=title, url=url, style="primary")], back(lang)])
+
+
+def trial_connect_actions(lang: str) -> InlineKeyboardMarkup:
+    help_text = "🔌 Как подключить" if lang == "ru" else "🔌 How to connect"
+    support_text = "🎧 Поддержка" if lang == "ru" else "🎧 Support"
+    connected = "✅ Да, всё работает" if lang == "ru" else "✅ Yes, it works"
+    return mk([[ib(connected, "trial:connected", "success")],
+               [ib(help_text, "help"), ib(support_text, "support")], back(lang)])
+
+
+def trial_renewal(lang: str, include_invite: bool = False) -> InlineKeyboardMarkup:
+    rows = [[ib("⚡ Basic", "tier:basic"), ib("⭐ Premium", "tier:premium", "primary")]]
+    if include_invite:
+        rows.append([ib("👥 Пригласить и получить +5 дней" if lang == "ru" else "👥 Invite friends for +5 days",
+                        "trial:invite")])
+    rows.append(back(lang))
+    return mk(rows)
+
+
 def main_inline(lang: str, uid: int | None = None) -> InlineKeyboardMarkup:
     """Главное меню как в референсе: широкая «Купить подписку» + сетка 2×2 (Устройства/Пригласить,
     Поддержка/Подключиться, О сервисе/Язык). Документы — внутри «О сервисе». MENU_LAYOUT=full — прежний вариант.
     Без активной подписки остаются только покупка, поддержка, «О сервисе» и язык."""
     L = LABELS[lang]
+    trial_row = [[ib(L["trial"], "trial:get", "success")]] if uid is not None and db.trial_available(uid) else []
     if not has_sub(uid):
-        rows = [[ib(L["buy"], "plans", "primary")],
+        rows = [[ib(L["buy"], "plans", "primary")], *trial_row,
                 [ib(L["support"], "support"), ib(L["about"], "about")],
-                [ib(L["lang"], "lang")]]
+                [ib(L["partners"], "partners")], [ib(L["lang"], "lang")]]
         if uid is not None and uid in ADMIN_IDS:
             rows.append([ib("⚙️ Админ-панель" if lang == "ru" else "⚙️ Admin panel", "adm:menu", "danger")])
         return mk(rows)
@@ -76,9 +119,11 @@ def main_inline(lang: str, uid: int | None = None) -> InlineKeyboardMarkup:
         return main_inline_full(lang, uid)
     rows = [
         [ib(L["buy"], "plans", "primary")],
+        *trial_row,
         [ib(L["devices"], "devices"), ib(L["invite"], "invite")],
         [ib(L["support"], "support"), ib(L["connect"], "help")],
-        [ib(L["about"], "about"), ib(L["lang"], "lang")],
+        [ib(L["about"], "about"), ib(L["partners"], "partners")],
+        [ib(L["lang"], "lang")],
     ]
     if uid is not None and uid in ADMIN_IDS:
         rows.append([ib("⚙️ Админ-панель" if lang == "ru" else "⚙️ Admin panel", "adm:menu", "danger")])
@@ -101,12 +146,15 @@ def main_inline_full(lang: str, uid: int | None = None) -> InlineKeyboardMarkup:
     L = LABELS[lang]
     cab = ([InlineKeyboardButton(text=f"{L['cabinet']} ↗", url=CABINET_URL)] if CABINET_URL
            else [ib(L["my"], "my")])
+    trial_row = [[ib(L["trial"], "trial:get", "success")]] if uid is not None and db.trial_available(uid) else []
     rows = [
         [ib(L["buy"], "plans", "primary")],
+        *trial_row,
         [ib(L["connect"], "help", "success")],
         [ib(L["devices"], "devices"), ib(L["invite"], "invite")],
         [ib(L["support"], "support"), *cab],
-        [ib(L["about"], "about"), ib(L["lang"], "lang")],
+        [ib(L["about"], "about"), ib(L["partners"], "partners")],
+        [ib(L["lang"], "lang")],
         [ib(L["offer"], "doc:offer"), ib(L["privacy"], "doc:privacy")],
     ]
     if uid is not None and uid in ADMIN_IDS:
@@ -150,15 +198,18 @@ def tier_durations(lang: str, tier_id: str) -> InlineKeyboardMarkup:
 
 
 def plan_confirm(lang: str, plan_id: str, promo: tuple[str, int] | None = None) -> InlineKeyboardMarkup:
-    """Карточка тарифа: «Оплатить» + (для тарифов) кнопка промокода, условия оферты, «назад».
-    promo=(код, дней) — промокод уже выбран: кнопка показывает его и позволяет убрать."""
-    # «Добавить устройство» (dev1) — не тариф, а услуга: берём её цену отдельно
+    """Card with a currency chooser for RUB and Telegram Stars."""
     price = DEVICE_ADDON_PRICE if plan_id == DEVICE_ADDON_ID else PLAN_BY_ID[plan_id].price
+    stars_price = (STARS_DEVICE_ADDON_PRICE if plan_id == DEVICE_ADDON_ID
+                   else STARS_PRICE_BY_PLAN.get(plan_id))
     pay_txt = f"💳 Оплатить {money(price)}" if lang == "ru" else f"💳 Pay {money(price)}"
+    rows = [[ib(pay_txt, f"buy:{plan_id}:rub", "primary")]]
+    if stars_price and int(stars_price) > 0:
+        stars_txt = f"⭐ Оплатить {stars_price} Stars" if lang == "ru" else f"⭐ Pay {stars_price} Stars"
+        rows.append([ib(stars_txt, f"buy:{plan_id}:stars")])
     back_txt = "← Назад к тарифам" if lang == "ru" else "← Back to plans"
     terms_txt = "📄 Условия оферты" if lang == "ru" else "📄 Terms of Service"
     back_data = "plans" if plan_id == DEVICE_ADDON_ID else f"tier:{TIER_BY_PLAN[plan_id].id}"
-    rows = [[ib(pay_txt, f"buy:{plan_id}", "primary")]]
     if config.PROMO_ENABLED and plan_id != DEVICE_ADDON_ID:
         if promo:
             code, days = promo

@@ -14,7 +14,7 @@ import keyboards as kb
 import remnawave
 import screens
 import texts
-from config import ADMIN_IDS, DEVICES_MAX, DEVICE_ADDON_ID, GB, PLAN_BY_ID, PLANS, PROMO_ENABLED, REFERRAL_BONUS_DAYS, REFERRAL_INVITEE_BONUS_DAYS, REFERRAL_CONTEST_PRIZE_DAYS, REFERRAL_CONTEST_WINNERS, plan_allows_device_addons, plan_data_limit_gb, plan_device_limit, plan_devices
+from config import ADMIN_IDS, DEVICES_MAX, DEVICE_ADDON_ID, GB, PLAN_BY_ID, PLANS, PROMO_ENABLED, REFERRAL_BONUS_DAYS, REFERRAL_INVITEE_BONUS_DAYS, REFERRAL_CONTEST_PRIZE_DAYS, REFERRAL_CONTEST_PRIZE_PLAN_ID, REFERRAL_CONTEST_PRIZE_DEVICES, REFERRAL_CONTEST_WINNERS, plan_allows_device_addons, plan_data_limit_gb, plan_device_limit, plan_devices
 
 log = logging.getLogger("service")
 
@@ -90,7 +90,7 @@ async def notify_admins(bot: Bot, text: str, reply_markup=None) -> None:
 
 
 def order_brief(order, via: str | None = None) -> str:
-    """Краткая карточка заказа для админа (RU)."""
+    """Краткая карточка заказа для админа (RU), с отдельной валютой и типом товара."""
     u = db.get_user(order["user_id"])
     ref = ""
     if u and u["ref_by"]:
@@ -102,10 +102,16 @@ def order_brief(order, via: str | None = None) -> str:
             promo = f"\n🏷 Промокод <code>{order['promo_code']}</code>: +{int(order['promo_days'] or 0)} дн. к подписке"
     except (IndexError, KeyError):
         pass
-    return (f"🛒 <b>Заказ #{order['id']}</b> — {kb.money(order['amount'])}\n"
+    currency = str(db.row_get(order, "currency") or "RUB")
+    amount = f"{int(order['amount'])} ⭐ XTR" if currency == "XTR" else kb.money(order["amount"])
+    order_type = str(db.row_get(order, "order_type") or "plan")
+    kind = "доп. устройство" if order_type == "slot" else "подписка"
+    provider = str(db.row_get(order, "provider") or db.row_get(order, "via") or "")
+    channel = f" · provider={provider}, order_type={order_type}"
+    return (f"🛒 <b>Заказ #{order['id']}</b> — {amount}\n"
             f"👤 {screens.user_tag(u)} (id <code>{order['user_id']}</code>)\n"
-            f"📦 {screens.plan_title(order['plan_id'], 'ru')}"
-            f"{' · ' + via if via else ''}{ref}{promo}")
+            f"📦 {kind}: {screens.plan_title(order['plan_id'], 'ru')}"
+            f"{' · ' + via if via else ''}{channel}{ref}{promo}")
 
 
 async def on_manual_paid(bot: Bot, order_id: int) -> None:
@@ -265,6 +271,12 @@ async def grant_device(bot: Bot, uid: int, order_id: int | None, admin_id: int) 
     if normalized_now:
         db.set_active_sub_devices(uid, normalized_devices)
         current_sub = db.get_active_sub(uid) or current_sub
+
+    if str(current_sub["plan_id"]).lower() == config.TRIAL_PLAN_ID:
+        return await _reject_device_addon(
+            bot, uid, order_id, admin_id, user_key="trial_device_addon_blocked",
+            reason="additional device slots are forbidden on the 48-hour trial",
+        )
 
     if not plan_allows_device_addons(current_sub["plan_id"]):
         if normalized_now and remnawave.enabled():
@@ -550,6 +562,50 @@ async def _panel_provision(uid: int, sub, extend_days: int = 0, reset_traffic: b
     return await _sync_hy2(uid, sub, muser)  # Premium → дополнительные Hysteria2-ссылки, Basic → убрать
 
 
+async def grant_trial(bot: Bot, uid: int) -> str:
+    """Atomically reserve and provision the 48h LTE trial; retries reuse the same fixed expiry."""
+    uid = int(uid)
+    async with _serialize_paid_user(uid):
+        if not remnawave.enabled():
+            return "service_unavailable"
+        sub, state = db.prepare_trial(
+            uid, plan_id=config.TRIAL_PLAN_ID, devices=config.TRIAL_DEVICE_LIMIT,
+            duration_hours=config.TRIAL_DURATION_HOURS,
+        )
+        if sub is None:
+            return state
+        try:
+            # Reset traffic once for this reserved expiry; a retry after a successful panel sync must not reset it again.
+            synced_key = f"trial_panel_synced:{uid}"
+            panel_synced = db.kv_get(synced_key) == str(sub["expires_at"])
+            sub = await _panel_provision(uid, sub, reset_traffic=not panel_synced)
+            if not sub or not db.row_get(sub, "key_text"):
+                raise RuntimeError("Remnawave did not return a subscription URL for the trial")
+            db.kv_set(synced_key, str(sub["expires_at"]))
+            if not db.finalize_trial(uid):
+                raise RuntimeError("Could not finalize the one-time trial reservation")
+            sub = db.get_active_sub(uid) or sub
+            lang = db.get_lang(uid)
+            expires = screens.fmt_datetime(sub["expires_at"])
+            text = texts.t(lang, "trial_ready", expires=expires, url=escape(sub["key_text"]))
+            try:
+                await bot.send_message(uid, text, reply_markup=kb.main_inline(lang, uid),
+                                       disable_web_page_preview=True)
+            except Exception as send_error:  # access is active; a failed DM must not roll back the trial
+                log.warning("trial link notification failed for %s: %s", uid, send_error)
+            log.info("trial issued user_id=%s plan_id=%s expires_at=%s provider=remnawave",
+                     uid, config.TRIAL_PLAN_ID, sub["expires_at"])
+            return "issued"
+        except Exception as exc:  # keep the reservation for a safe retry; never extend its expiry
+            log.exception("trial provisioning failed for user %s", uid)
+            try:
+                await safe_send(bot, uid, texts.t(db.get_lang(uid), "trial_issue_error"))
+            except Exception:  # noqa: BLE001
+                log.warning("could not notify user %s about trial provisioning failure", uid)
+            await notify_admins(bot, f"⚠️ Не удалось выдать 48-часовой trial пользователю <code>{uid}</code>: {escape(str(exc))}")
+            return "provision_error"
+
+
 async def award_referral_signup_bonus(bot: Bot, invited_uid: int, referrer_uid: int | None = None) -> bool:
     """Award +5 to the inviter on a new invitee's first /start, then provision the same Basic/Premium tier."""
     if REFERRAL_BONUS_DAYS <= 0:
@@ -599,11 +655,12 @@ async def award_referral_signup_bonus(bot: Bot, invited_uid: int, referrer_uid: 
 
 
 async def award_referral_contest_prize(bot: Bot, uid: int, contest_id: str) -> bool:
-    """Grant one 90-day contest prize; preserve an active plan/HWID or create Basic if absent."""
+    """Grant 90 days of Premium: upgrade and extend active access, or create a fresh Premium subscription."""
     uid = int(uid)
     sub, awarded, created_new_sub = db.apply_referral_contest_prize(
         uid, contest_id, days=REFERRAL_CONTEST_PRIZE_DAYS,
-        fallback_plan_id="b90", fallback_devices=1,
+        prize_plan_id=REFERRAL_CONTEST_PRIZE_PLAN_ID,
+        prize_devices=REFERRAL_CONTEST_PRIZE_DEVICES,
     )
     if not awarded or not sub:
         return False

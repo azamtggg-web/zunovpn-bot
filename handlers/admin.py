@@ -415,7 +415,10 @@ def stats_text() -> str:
     lines = [f"📊 <b>Статистика</b>", "",
              f"👥 Пользователей: <b>{s['users']}</b>",
              f"🔑 Активных подписок: <b>{s['active_subs']}</b>",
-             f"💰 Выручка (оплачено): <b>{kb.money(s['revenue'])}</b>", "", "<b>Заказы:</b>"]
+             f"💰 Выручка (оплачено): <b>{kb.money(s['revenue'])}</b>"]
+    if s.get("stars_revenue"):
+        lines.append(f"⭐ Выручка Telegram Stars: <b>{s['stars_revenue']} XTR</b>")
+    lines += ["", "<b>Заказы:</b>"]
     lines += [f"• {names.get(k, k)}: {v}" for k, v in o.items()] or ["• нет"]
     return "\n".join(lines)
 
@@ -482,6 +485,7 @@ async def cmd_refcontest(m: Message, bot: Bot):
             f"Старт: {start_dt.strftime('%d.%m.%Y %H:%M UTC')}\n"
             f"Финиш: {end_dt.strftime('%d.%m.%Y %H:%M UTC')}\n"
             "Считаются только новые аккаунты, впервые запустившие бота по ссылке. "
+            f"Топ-{config.REFERRAL_CONTEST_WINNERS} получат Premium на {config.REFERRAL_CONTEST_PRIZE_DAYS} дней каждый. "
             "После окончания: /refcontest finish."
         )
 
@@ -505,7 +509,7 @@ async def cmd_refcontest(m: Message, bot: Bot):
         return await m.answer(
             f"🏆 <b>Реферальный конкурс — {status_text}</b>\n"
             f"Период: {start_dt.strftime('%d.%m.%Y %H:%M UTC')} — {end_dt.strftime('%d.%m.%Y %H:%M UTC')}\n"
-            f"Призы: топ-{config.REFERRAL_CONTEST_WINNERS} получает по {config.REFERRAL_CONTEST_PRIZE_DAYS} дней VPN.\n\n"
+            f"Призы: топ-{config.REFERRAL_CONTEST_WINNERS} получает по {config.REFERRAL_CONTEST_PRIZE_DAYS} дней Premium VPN.\n\n"
             + "\n".join(board)
         )
 
@@ -536,9 +540,9 @@ async def cmd_refcontest(m: Message, bot: Bot):
                          f"{int(row['referral_count'])} новых · {result} · <code>{uid}</code>")
         db.kv_set("ref_contest:status", "finished")
         return await m.answer("\n".join(lines) +
-                              f"\nКаждому победителю выдано по {config.REFERRAL_CONTEST_PRIZE_DAYS} дней VPN.")
+                              f"\nКаждому победителю выдано по {config.REFERRAL_CONTEST_PRIZE_DAYS} дней Premium VPN.")
 
-    return await m.answer("Формат: /refcontest start · /refcontest status · /refcontest finish")
+    return await m.answer("Формат: /refcontest start · /refcontest status · /refcontest top · /refcontest finish")
 
 
 # ── админы ──

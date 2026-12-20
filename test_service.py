@@ -6,6 +6,8 @@ import os
 import sys
 from pathlib import Path
 from datetime import timedelta
+from types import SimpleNamespace
+from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 os.environ["ZUNO_DB_PATH"] = "/tmp/svc_test.db"
@@ -13,6 +15,9 @@ os.environ["REMNAWAVE_URL"] = "https://panel.test"
 os.environ["REMNAWAVE_API_TOKEN"] = "test-only-token"
 os.environ["REMNAWAVE_BASIC_SQUAD_UUID"] = "71da428d-5a19-420a-8741-95e9e8b5c2e4"
 os.environ["REMNAWAVE_LTE_SQUAD_UUID"] = "ce7b2ba1-1b84-4fb5-ae11-5110279e111c"
+os.environ["REQUIRED_CHANNEL_ID"] = "-1001234567890"
+os.environ["REQUIRED_CHANNEL_URL"] = "https://t.me/test_trial_channel"
+os.environ["PARTNERS_USERNAME"] = "@SupporrtZonaVpn"
 os.environ["PROMO_ENABLED"] = "1"
 os.environ["REFERRAL_INVITEE_BONUS_DAYS"] = "3"
 os.environ["VPN_LOCATION"] = "Стокгольм"
@@ -27,6 +32,7 @@ import channel  # noqa: E402
 import screens  # noqa: E402
 import texts  # noqa: E402
 import keyboards as kb  # noqa: E402
+from handlers import user as user_handlers  # noqa: E402
 
 assert config.REFERRAL_INVITEE_BONUS_DAYS == 3 and config.PROMO_ENABLED
 assert config.REFERRAL_BONUS_DAYS == 5
@@ -40,8 +46,13 @@ assert config.plan_device_limit("b30", 8) == 5
 assert config.plan_device_limit("p30", 5) == 5
 assert config.plan_device_limit("p30", 8) == 5
 assert config.plan_device_limit("trial", 4) == 1
-assert config.plan_data_limit_gb("trial") == 20  # короткий Basic/trial-бонус не получает безлимитный трафик
-assert not config.plan_allows_device_addons("trial") and not config.plan_allows_device_addons("legacy-plan")
+assert config.plan_device_limit(config.TRIAL_PLAN_ID, 5) == config.TRIAL_DEVICE_LIMIT == 1
+assert config.plan_data_limit_gb("trial") == 20  # referral Basic grant remains separate from the 48-hour trial
+assert config.plan_data_limit_gb(config.TRIAL_PLAN_ID) == config.TRIAL_DATA_LIMIT_GB == 3
+assert config.STARS_PRICE_BY_PLAN == {"b30": 59, "b60": 99, "b90": 129, "p30": 99, "p60": 179, "p90": 249}
+assert config.STARS_DEVICE_ADDON_PRICE == 39
+assert not config.plan_allows_device_addons("trial") and not config.plan_allows_device_addons(config.TRIAL_PLAN_ID)
+assert remnawave.squad_uuid_for_plan(config.TRIAL_PLAN_ID) == remnawave.REMNAWAVE_LTE_SQUAD_UUID
 assert config.plan_allows_device_addons("b30") and config.plan_allows_device_addons("p30")
 basic_devices_kb = kb.devices("ru", "b30")
 premium_devices_kb = kb.devices("ru", "p30")
@@ -50,6 +61,7 @@ for devices_kb in (basic_devices_kb, premium_devices_kb):
                for row in devices_kb.inline_keyboard for button in row)
 assert "49" in screens.tier_screen("ru", "basic") and "до <b>5</b>" in screens.tier_screen("ru", "basic")
 assert "49" in screens.tier_screen("ru", "premium") and "до <b>5</b>" in screens.tier_screen("ru", "premium")
+assert "LTE" in screens.tier_screen("ru", "premium") and "глушилок" in screens.tier_screen("ru", "premium")
 db.init()
 sent: list[tuple[int, str]] = []
 admins: list[str] = []
@@ -77,9 +89,14 @@ service.deliver_key = fake_deliver
 class FakeBot:
     def __init__(self):
         self.messages = []
+        self.invoices = []
 
     async def send_message(self, chat_id, text, **kwargs):
         self.messages.append((chat_id, text, kwargs))
+        return None
+
+    async def send_invoice(self, **kwargs):
+        self.invoices.append(kwargs)
         return None
 
 
@@ -151,6 +168,40 @@ assert remnawave.enabled()
 async def main() -> None:
     bot = FakeBot()
 
+    # Channel membership is a trial-only gate; member/admin/creator and restricted+is_member are accepted.
+    assert config.PARTNERS_USERNAME == "SupporrtZonaVpn"
+    class MembershipProbe:
+        def __init__(self, result=None, error=None):
+            self.result, self.error, self.calls = result, error, []
+        async def get_chat_member(self, chat_id, uid):
+            self.calls.append((chat_id, uid))
+            if self.error:
+                raise self.error
+            return self.result
+    for status, is_member, expected in (("member", False, True), ("administrator", False, True),
+                                        ("creator", False, True), ("restricted", True, True),
+                                        ("restricted", False, False), ("left", False, False)):
+        probe = MembershipProbe(SimpleNamespace(status=status, is_member=is_member))
+        assert await channel.trial_membership(probe, 123) is expected
+        assert probe.calls == [(config.REQUIRED_CHANNEL_ID, 123)]
+    assert await channel.trial_membership(MembershipProbe(error=RuntimeError("API down")), 123) is None
+    saved_channel_id = config.REQUIRED_CHANNEL_ID
+    config.REQUIRED_CHANNEL_ID = ""
+    assert await channel.trial_membership(MembershipProbe(), 123) is None
+    config.REQUIRED_CHANNEL_ID = saved_channel_id
+    plan_pay_kb = kb.plan_confirm("ru", "b30")
+    plan_callbacks = {button.callback_data for row in plan_pay_kb.inline_keyboard for button in row}
+    assert {"buy:b30:rub", "buy:b30:stars"}.issubset(plan_callbacks)
+    slot_pay_kb = kb.plan_confirm("ru", config.DEVICE_ADDON_ID)
+    slot_callbacks = {button.callback_data for row in slot_pay_kb.inline_keyboard for button in row}
+    assert {f"buy:{config.DEVICE_ADDON_ID}:rub", f"buy:{config.DEVICE_ADDON_ID}:stars"}.issubset(slot_callbacks)
+    partner_url = kb.partners("ru").inline_keyboard[0][0].url
+    partner_parsed = urlparse(partner_url)
+    partner_text = parse_qs(partner_parsed.query).get("text", [""])[0]
+    assert partner_parsed.netloc == "t.me" and partner_parsed.path == "/SupporrtZonaVpn"
+    assert all(field in partner_text for field in ("Ссылка на площадку", "Охваты", "Формат и условия"))
+    assert "LTE" in screens.tier_screen("ru", "premium") and "глушилок" in screens.tier_screen("ru", "premium")
+
     # Подтверждённая оплата автоматически создаёт пользователя и отправляет именно subscriptionUrl.
     auto_uid = 5000000000
     db.upsert_user(U(auto_uid, "auto-paid"))
@@ -191,6 +242,129 @@ async def main() -> None:
     assert test_panel.created[-1]["hwid_device_limit"] == 3
     assert test_panel.created[-1]["active_internal_squads"] == [remnawave.REMNAWAVE_LTE_SQUAD_UUID]
     sent.clear(); admins.clear()
+
+    # ── 48-hour trial: one-time LTE squad, exact 3 GiB, and one HWID; reminders use fixed expiry
+    trial_uid = 5000000040
+    db.upsert_user(U(trial_uid, "trial-user"))
+    trial_result = await service.grant_trial(bot, trial_uid)
+    trial_sub = db.get_active_sub(trial_uid)
+    trial_user = db.get_user(trial_uid)
+    trial_fields = test_panel.created[-1]
+    assert trial_result == "issued"
+    assert trial_sub["plan_id"] == config.TRIAL_PLAN_ID and trial_sub["devices"] == 1
+    assert db.parse(trial_sub["expires_at"]) - db.parse(trial_sub["activated_at"]) == timedelta(hours=48)
+    assert trial_user["trial_used"] == 1 and trial_user["trial_expires_at"] == trial_sub["expires_at"]
+    assert not db.trial_available(trial_uid)
+    assert trial_fields["traffic_limit_bytes"] == 3221225472
+    assert trial_fields["hwid_device_limit"] == 1
+    assert trial_fields["active_internal_squads"] == [remnawave.REMNAWAVE_LTE_SQUAD_UUID]
+    assert db.prepare_trial(trial_uid, plan_id=config.TRIAL_PLAN_ID, devices=1, duration_hours=48)[1] == "used"
+    trial_notice = next(text for chat_id, text, _ in reversed(bot.messages) if chat_id == trial_uid)
+    assert all(part in trial_notice for part in ("2 дня", "3 ГБ", "1", "Happ", trial_sub["key_text"]))
+    trial_start = db.parse(trial_sub["activated_at"])
+    assert any(row["kind"] == "connected" for row in db.trial_reminders_due(trial_start + timedelta(hours=2)))
+    db.mark_trial_reminder(trial_uid, "connected")
+    assert any(row["kind"] == "before_end" for row in db.trial_reminders_due(trial_start + timedelta(hours=42)))
+    db.mark_trial_reminder(trial_uid, "before_end")
+    assert any(row["kind"] == "expired" for row in db.trial_reminders_due(trial_start + timedelta(hours=48)))
+    trial_race_uid = 5000000045
+    db.upsert_user(U(trial_race_uid, "trial-race"))
+    race_results = await asyncio.gather(service.grant_trial(bot, trial_race_uid),
+                                        service.grant_trial(bot, trial_race_uid))
+    assert sorted(race_results) == ["issued", "used"]
+    assert len([s for s in db._all("SELECT * FROM subs WHERE user_id=? AND plan_id=?",
+                                    trial_race_uid, config.TRIAL_PLAN_ID)]) == 1
+
+    # ── Telegram Stars: charge metadata and access application are idempotent, duplicate charges do not reissue
+    stars_uid = 5000000041
+    db.upsert_user(U(stars_uid, "stars-user"))
+    stars_oid = db.create_order(stars_uid, "b30", config.STARS_PRICE_BY_PLAN["b30"], via="stars",
+                                provider="stars", currency="XTR", order_type="plan")
+    assert db.record_stars_payment(charge_id="stars-charge-1", order_id=stars_oid, user_id=stars_uid,
+                                   amount=config.STARS_PRICE_BY_PLAN["b30"], order_type="plan") == "new"
+    assert db.get_order(stars_oid)["provider"] == "stars"
+    assert db.get_order(stars_oid)["order_type"] == "plan"
+    assert db.get_order(stars_oid)["currency"] == "XTR"
+    assert db.get_order(stars_oid)["telegram_payment_charge_id"] == "stars-charge-1"
+    assert db.get_star_payment("stars-charge-1")["applied"] == 1
+    assert await service.on_payment_paid(bot, stars_oid, "stars-charge-1")
+    assert db.get_order(stars_oid)["status"] == "issued"
+    assert db.has_paid_subscription(stars_uid) and not db.trial_available(stars_uid)
+    assert db.record_stars_payment(charge_id="stars-charge-1", order_id=stars_oid, user_id=stars_uid,
+                                   amount=config.STARS_PRICE_BY_PLAN["b30"], order_type="plan") == "duplicate"
+    assert db.record_stars_payment(charge_id="stars-charge-extra", order_id=stars_oid, user_id=stars_uid,
+                                   amount=config.STARS_PRICE_BY_PLAN["b30"], order_type="plan") == "extra"
+    assert db.get_star_payment("stars-charge-extra")["applied"] == 0
+
+    # Invoice shape and pre-checkout validate payload ownership, amount, type, and trial slot eligibility.
+    class CallbackProbe:
+        def __init__(self, uid, data):
+            self.from_user = SimpleNamespace(id=uid)
+            self.data = data
+            self.answers = []
+        async def answer(self, *args, **kwargs):
+            self.answers.append((args, kwargs))
+
+    class CheckoutProbe:
+        def __init__(self, uid, payload, amount, currency="XTR"):
+            self.from_user = SimpleNamespace(id=uid)
+            self.invoice_payload, self.total_amount, self.currency = payload, amount, currency
+            self.answers = []
+        async def answer(self, **kwargs):
+            self.answers.append(kwargs)
+
+    invoice_uid = 5000000042
+    db.upsert_user(U(invoice_uid, "invoice-user"))
+    await user_handlers.cb_buy(CallbackProbe(invoice_uid, "buy:b30:stars"), bot)
+    invoice = bot.invoices[-1]
+    invoice_payload = user_handlers._parse_stars_payload(invoice["payload"])
+    assert invoice["provider_token"] == "" and invoice["currency"] == "XTR"
+    assert invoice["prices"][0].amount == config.STARS_PRICE_BY_PLAN["b30"]
+    assert invoice_payload["user_id"] == invoice_uid and invoice_payload["order_type"] == "plan"
+    checkout = CheckoutProbe(invoice_uid, invoice["payload"], config.STARS_PRICE_BY_PLAN["b30"])
+    await user_handlers.pre_checkout_stars(checkout)
+    assert checkout.answers == [{"ok": True}]
+    wrong_amount = CheckoutProbe(invoice_uid, invoice["payload"], config.STARS_PRICE_BY_PLAN["b30"] + 1)
+    await user_handlers.pre_checkout_stars(wrong_amount)
+    assert wrong_amount.answers and wrong_amount.answers[0]["ok"] is False
+
+    trial_slot_oid = db.create_order(trial_uid, config.DEVICE_ADDON_ID, config.STARS_DEVICE_ADDON_PRICE,
+                                     via="stars", provider="stars", currency="XTR", order_type="slot")
+    trial_slot_payload = user_handlers._make_stars_payload("slot", config.DEVICE_ADDON_ID, trial_uid,
+                                                            trial_slot_oid, quantity=1)
+    blocked_trial_slot = CheckoutProbe(trial_uid, trial_slot_payload, config.STARS_DEVICE_ADDON_PRICE)
+    await user_handlers.pre_checkout_stars(blocked_trial_slot)
+    assert blocked_trial_slot.answers and blocked_trial_slot.answers[0]["ok"] is False
+
+    success_uid = 5000000043
+    db.upsert_user(U(success_uid, "stars-success"))
+    success_oid = db.create_order(success_uid, "p30", config.STARS_PRICE_BY_PLAN["p30"], via="stars",
+                                  provider="stars", currency="XTR", order_type="plan")
+    success_payload = user_handlers._make_stars_payload("plan", "p30", success_uid, success_oid)
+    class SuccessfulMessageProbe:
+        def __init__(self):
+            self.from_user = SimpleNamespace(id=success_uid)
+            self.successful_payment = SimpleNamespace(
+                invoice_payload=success_payload, total_amount=config.STARS_PRICE_BY_PLAN["p30"],
+                currency="XTR", telegram_payment_charge_id="stars-handler-charge",
+            )
+            self.replies = []
+        async def answer(self, text, **kwargs):
+            self.replies.append(text)
+    successful_message = SuccessfulMessageProbe()
+    await user_handlers.successful_payment_stars(successful_message, bot)
+    await asyncio.sleep(0.05)  # let the shared issuance task complete
+    assert successful_message.replies
+    assert db.get_order(success_oid)["status"] == "issued"
+    assert db.get_order(success_oid)["provider"] == "stars"
+    assert db.get_order(success_oid)["telegram_payment_charge_id"] == "stars-handler-charge"
+
+    deleted_history_uid = 5000000044
+    db.upsert_user(U(deleted_history_uid, "paid-history"))
+    history_oid = db.create_order(deleted_history_uid, "b30", 59, via="rollypay", provider="rollypay")
+    db.set_order_status(history_oid, "paid")
+    assert db.delete_order(history_oid)
+    assert db.has_paid_subscription(deleted_history_uid) and not db.trial_available(deleted_history_uid)
 
     inviter, friend = 5000000001, 5000000002
     db.upsert_user(U(inviter, "inviter"))
@@ -774,20 +948,24 @@ async def main() -> None:
     assert [int(row["referral_count"]) for row in contest_board] == [3, 2, 1]
     assert db.count_referrals_between(contest_referrers[0], contest_start, contest_end) == 3
 
-    # Contest prizes add 90 days without downgrading active plans or reducing paid HWID slots.
+    # Contest prizes upgrade active users to Premium, add 90 days, and retain any paid extra device slots.
     async def check_contest_prize(uid, plan_id, existing_squads, expected_squad, stored_devices):
         db.upsert_user(U(uid, f"contest-winner-{uid}"))
         sub, _ = make_paid_sub(uid, plan_id)
         db.set_active_sub_devices(uid, stored_devices)
         before = db.parse(sub["expires_at"])
-        expected_hwid = config.plan_device_limit(plan_id, stored_devices)
+        expected_hwid = config.plan_device_limit(
+            config.REFERRAL_CONTEST_PRIZE_PLAN_ID,
+            max(stored_devices, config.REFERRAL_CONTEST_PRIZE_DEVICES),
+        )
         if existing_squads is not None:
             referral_panel.add_user(uid, existing_squads)
         creates_before, patches_before = len(referral_panel.created), len(referral_panel.patches)
         assert await service.award_referral_contest_prize(bot, uid, "contest-test-2026")
         updated = db.get_active_sub(uid)
         assert db.parse(updated["expires_at"]) == before + timedelta(days=90)
-        assert updated["plan_id"] == plan_id and updated["devices"] == expected_hwid
+        assert updated["plan_id"] == config.REFERRAL_CONTEST_PRIZE_PLAN_ID
+        assert updated["devices"] == expected_hwid
         if existing_squads is None:
             assert len(referral_panel.created) == creates_before + 1
             assert referral_panel.created[-1]["active_internal_squads"] == [expected_squad]
@@ -799,22 +977,24 @@ async def main() -> None:
         assert not await service.award_referral_contest_prize(bot, uid, "contest-test-2026")
         assert db.get_active_sub(uid)["expires_at"] == updated["expires_at"]
 
-    await check_contest_prize(5020000101, "b30", ["old-squad"], basic_squad, 4)
-    await check_contest_prize(5020000102, "p60", None, lte_squad, 5)
+    await check_contest_prize(5020000101, "b30", ["old-squad"], lte_squad, 4)
+    await check_contest_prize(5020000102, "b60", None, lte_squad, 1)
+    await check_contest_prize(5020000104, "p60", None, lte_squad, 5)
 
     no_sub_winner = 5020000103
     db.upsert_user(U(no_sub_winner, "contest-winner-no-sub"))
     contest_created_before = len(referral_panel.created)
     assert await service.award_referral_contest_prize(bot, no_sub_winner, "contest-test-no-sub")
-    contest_basic = db.get_active_sub(no_sub_winner)
-    assert contest_basic["plan_id"] == "b90" and contest_basic["devices"] == 1
-    assert contest_basic["key_text"] == f"https://sub.test/{remnawave.username_for(no_sub_winner)}"
+    contest_premium = db.get_active_sub(no_sub_winner)
+    assert contest_premium["plan_id"] == config.REFERRAL_CONTEST_PRIZE_PLAN_ID
+    assert contest_premium["devices"] == config.REFERRAL_CONTEST_PRIZE_DEVICES
+    assert contest_premium["key_text"] == f"https://sub.test/{remnawave.username_for(no_sub_winner)}"
     assert len(referral_panel.created) == contest_created_before + 1
-    assert referral_panel.created[-1]["active_internal_squads"] == [basic_squad]
-    assert referral_panel.created[-1]["hwid_device_limit"] == 1
+    assert referral_panel.created[-1]["active_internal_squads"] == [lte_squad]
+    assert referral_panel.created[-1]["hwid_device_limit"] == 3
     assert not await service.award_referral_contest_prize(bot, no_sub_winner, "contest-test-no-sub")
 
-    # Admin launch/status/finish flow runs for exactly 14 days and grants prizes once to the top 3.
+    # Admin launch/status/finish flow runs for the configured contest period and grants top-3 prizes once.
     from handlers import admin as hadmin
 
     class AdminCommandMessage:
@@ -830,7 +1010,7 @@ async def main() -> None:
     await hadmin.cmd_refcontest(start_message, bot)
     contest_state = db.get_referral_contest()
     assert contest_state["status"] == "active"
-    assert db.parse(contest_state["end_at"]) - db.parse(contest_state["start_at"]) == timedelta(days=14)
+    assert db.parse(contest_state["end_at"]) - db.parse(contest_state["start_at"]) == timedelta(days=config.REFERRAL_CONTEST_DAYS)
     admin_winner_1, admin_winner_2 = 5020000201, 5020000202
     db.upsert_user(U(admin_winner_1, "admin-contest-winner-1"))
     db.upsert_user(U(admin_winner_2, "admin-contest-winner-2"))
@@ -862,12 +1042,14 @@ async def main() -> None:
     assert db.get_referral_contest()["status"] == "finished"
     assert db.get_active_sub(admin_winner_1) is not None, finish_message.answers[-1]
     assert db.get_active_sub(admin_winner_2) is not None, finish_message.answers[-1]
-    assert db.get_active_sub(admin_winner_1)["plan_id"] == "b90"
-    assert db.get_active_sub(admin_winner_2)["plan_id"] == "b90"
+    assert db.get_active_sub(admin_winner_1)["plan_id"] == "p90"
+    assert db.get_active_sub(admin_winner_2)["plan_id"] == "p90"
+    assert db.get_active_sub(admin_winner_1)["devices"] == 3
+    assert db.get_active_sub(admin_winner_2)["devices"] == 3
     repeat_finish = AdminCommandMessage("/refcontest finish")
     await hadmin.cmd_refcontest(repeat_finish, bot)
     assert "уже завершён" in repeat_finish.answers[-1]
-    print("12a) конкурс: рейтинг по новым регистрациям, 14 дней и одноразовая выдача топ-3 по 90 дней ✅")
+    print("12a) конкурс: рейтинг, 11 дней, топ-3 получили Premium на 90 дней однократно ✅")
 
     async def check_signup_bonus_existing(referrer_uid, plan_id, existing_squads, expected_squad, stored_devices):
         invited_uid = referrer_uid + 100000

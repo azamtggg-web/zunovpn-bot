@@ -10,6 +10,7 @@ USER_CMDS = [
     BotCommand(command="invite", description="Пригласить друга"),
     BotCommand(command="support", description="Поддержка"),
     BotCommand(command="about", description="О сервисе"),
+    BotCommand(command="partners", description="Сотрудничество"),
     BotCommand(command="offer", description="Публичная оферта (условия)"),
     BotCommand(command="privacy", description="Политика конфиденциальности"),
     BotCommand(command="lang", description="Language / Язык"),

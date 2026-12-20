@@ -79,6 +79,17 @@ DEVICES_MAX = 5                    # максимум устройств для 
 DEVICE_ADDON_PRICE = 49            # фиксированная цена за +1 устройство на Basic/Premium
 DEVICE_ADDON_ID = "dev1"                                      # служебный «тариф» для докупки устройства
 CURRENCY = "₽"
+STARS_PRICE_B30 = int(_env("STARS_PRICE_B30", "59"))
+STARS_PRICE_B60 = int(_env("STARS_PRICE_B60", "99"))
+STARS_PRICE_B90 = int(_env("STARS_PRICE_B90", "129"))
+STARS_PRICE_P30 = int(_env("STARS_PRICE_P30", "99"))
+STARS_PRICE_P60 = int(_env("STARS_PRICE_P60", "179"))
+STARS_PRICE_P90 = int(_env("STARS_PRICE_P90", "249"))
+STARS_DEVICE_ADDON_PRICE = int(_env("STARS_DEVICE_ADDON_PRICE", "39"))
+STARS_PRICE_BY_PLAN = {
+    "b30": STARS_PRICE_B30, "b60": STARS_PRICE_B60, "b90": STARS_PRICE_B90,
+    "p30": STARS_PRICE_P30, "p60": STARS_PRICE_P60, "p90": STARS_PRICE_P90,
+}
 LANG_DEFAULT = _env("LANG_DEFAULT", "ru")
 LANGS = {"ru": "🇷🇺 Русский", "en": "🇬🇧 English"}
 
@@ -122,12 +133,23 @@ PAYMENT_DETAILS = _env("PAYMENT_DETAILS", "карта 0000 0000 0000 0000, по�
 # ── Прочее ──
 REMIND_DAYS_BEFORE = int(_env("REMIND_DAYS_BEFORE", "3"))
 DISPLAY_TZ = _env("DISPLAY_TZ", "Europe/Moscow")
+TRIAL_PLAN_ID = "trial48"            # отдельный ID, не путать с 5-дневным referral grant "trial"
+TRIAL_DURATION_HOURS = 48
+TRIAL_DATA_LIMIT_GB = 3
+TRIAL_DEVICE_LIMIT = 1
+TRIAL_REMINDER_AFTER_HOURS = 2
+TRIAL_REMINDER_BEFORE_HOURS = 6
+REQUIRED_CHANNEL_ID = _env("REQUIRED_CHANNEL_ID")
+REQUIRED_CHANNEL_URL = _env("REQUIRED_CHANNEL_URL")
+PARTNERS_USERNAME = _env("PARTNERS_USERNAME", "SupporrtZonaVpn").lstrip("@") or "SupporrtZonaVpn"
 REFERRAL_BONUS_DAYS = 5   # пригласившему — один раз сразу при первом /start нового пользователя по ссылке
 # Приглашённому — +REFERRAL_INVITEE_BONUS_DAYS к первой оплаченной подписке (0 — выключить)
 REFERRAL_INVITEE_BONUS_DAYS = int(_env("REFERRAL_INVITEE_BONUS_DAYS", "3"))
-REFERRAL_CONTEST_DAYS = 14
+REFERRAL_CONTEST_DAYS = 11  # старт 20 декабря, итоги 31 декабря при ручном запуске в то же время
 REFERRAL_CONTEST_WINNERS = 3
 REFERRAL_CONTEST_PRIZE_DAYS = 90
+REFERRAL_CONTEST_PRIZE_PLAN_ID = "p90"  # Premium · 90 days
+REFERRAL_CONTEST_PRIZE_DEVICES = 3
 
 # ── Промокоды (бонусные дни к подписке; цена заказа не меняется) ──
 PROMO_ENABLED = _env("PROMO_ENABLED", "1") == "1"
@@ -204,8 +226,11 @@ def plan_device_limit(plan_id: str, stored_devices: int | None = None) -> int:
 
 
 def plan_data_limit_gb(plan_id: str) -> int:
-    """Лимит трафика в ГБ (0 — безлимит); короткий бесплатный Basic/trial получает 20 ГБ."""
-    if str(plan_id).strip().lower() == "trial":
+    """Лимит трафика в ГБ (0 — безлимит); referral grant остаётся Basic, 48h trial получает 3 ГБ."""
+    normalized = str(plan_id).strip().lower()
+    if normalized == TRIAL_PLAN_ID:
+        return TRIAL_DATA_LIMIT_GB
+    if normalized == "trial":
         return 20
     p = PLAN_BY_ID.get(plan_id)
     if not p:
@@ -222,7 +247,7 @@ LEGAL_OPERATOR = _env("LEGAL_OPERATOR", BRAND)                        # кто �
 LEGAL_BOT = _env("LEGAL_BOT", "ZunooVPN_bot").lstrip("@")             # контакт в документах: бот поддержки
 LEGAL_EMAIL = _env("LEGAL_EMAIL")                                      # доп. контакт (необязательно)
 LEGAL_VERSION = _env("LEGAL_VERSION", "1.0")                           # редакция документов: при изменении текста поднять
-REQUIRE_CHANNEL_SUB = _env("REQUIRE_CHANNEL_SUB", "1") == "1"      # 1 — бот работает только после подписки на канал
+REQUIRE_CHANNEL_SUB = _env("REQUIRE_CHANNEL_SUB", "0") == "1"      # legacy global gate disabled; REQUIRED_CHANNEL_ID is used only for trial access
 GATE_WITHOUT_SUB = _env("GATE_WITHOUT_SUB", "0") == "1"              # 1 — без активной подписки разделы закрыты (0 — всё открыто)
 MENU_LAYOUT = _env("MENU_LAYOUT", "napx")                         # napx (как в референсе) | full (все кнопки в главном меню)
 CHANNEL_ID = _env("CHANNEL_ID")                                     # ID канала для автопостов (-100… или @username); пусто = выключено

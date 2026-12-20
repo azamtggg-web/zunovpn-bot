@@ -245,6 +245,25 @@ async def copy(bot: Bot, from_chat_id: int, message_id: int) -> bool:
         return False
 
 
+async def trial_membership(bot: Bot, uid: int) -> bool | None:
+    """Trial-only membership check: True/False, or None on missing config/API errors (fail closed safely)."""
+    channel_id = str(config.REQUIRED_CHANNEL_ID or "").strip()
+    if not channel_id:
+        log.error("trial membership check unavailable: REQUIRED_CHANNEL_ID is not configured")
+        return None
+    try:
+        member = await bot.get_chat_member(channel_id, int(uid))
+    except Exception as exc:  # Telegram/network errors must never break other bot functions
+        log.warning("trial getChatMember failed for user %s in %s: %s", uid, channel_id, exc)
+        return None
+    status = str(getattr(member, "status", "")).lower()
+    if status in {"member", "administrator", "creator"}:
+        return True
+    if status == "restricted":
+        return bool(getattr(member, "is_member", False))
+    return False
+
+
 async def is_subscribed(bot: Bot, uid: int) -> bool:
     """Подписан ли пользователь на канал. При ошибке API — True (fail-open), чтобы не запереть людей."""
     if not enabled():

@@ -122,6 +122,7 @@ class RemnawaveClientTests(unittest.IsolatedAsyncioTestCase):
                 remnawave.squad_uuid_for_plan(plan_id),
                 remnawave.REMNAWAVE_LTE_SQUAD_UUID,
             )
+        self.assertEqual(remnawave.squad_uuid_for_plan("trial48"), remnawave.REMNAWAVE_LTE_SQUAD_UUID)
         for plan_id in ("trial", "legacy-plan", "", None):
             self.assertEqual(
                 remnawave.squad_uuid_for_plan(plan_id),

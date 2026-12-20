@@ -22,7 +22,10 @@ CREATE TABLE IF NOT EXISTS users (
     ref_by     INTEGER,
     lang       TEXT NOT NULL DEFAULT 'ru',
     created_at TEXT NOT NULL,
-    banned     INTEGER NOT NULL DEFAULT 0
+    banned     INTEGER NOT NULL DEFAULT 0,
+    trial_used INTEGER NOT NULL DEFAULT 0,
+    trial_expires_at TEXT,
+    paid_subscription_ever INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS orders (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -30,11 +33,27 @@ CREATE TABLE IF NOT EXISTS orders (
     plan_id     TEXT NOT NULL,
     amount      INTEGER NOT NULL,
     status      TEXT NOT NULL,   -- new | awaiting | paid | issued | rejected | canceled | expired
-    via         TEXT NOT NULL DEFAULT 'manual',   -- rollypay | rollypay_test | manual | gift
+    via         TEXT NOT NULL DEFAULT 'manual',   -- rollypay | rollypay_test | manual | stars | gift
     payment_id  TEXT,
     created_at  TEXT NOT NULL,
     paid_at     TEXT,
-    decided_by  INTEGER
+    decided_by  INTEGER,
+    order_type  TEXT NOT NULL DEFAULT 'plan',      -- plan | slot | (future product categories)
+    provider    TEXT NOT NULL DEFAULT '',          -- rollypay | manual | stars
+    currency    TEXT NOT NULL DEFAULT 'RUB',
+    telegram_payment_charge_id TEXT
+);
+CREATE TABLE IF NOT EXISTS star_payments (
+    telegram_payment_charge_id TEXT PRIMARY KEY,
+    order_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    amount INTEGER NOT NULL,
+    currency TEXT NOT NULL DEFAULT 'XTR',
+    provider TEXT NOT NULL DEFAULT 'stars',
+    order_type TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    applied INTEGER NOT NULL DEFAULT 1,
+    refunded_at TEXT
 );
 CREATE TABLE IF NOT EXISTS admins (
     id INTEGER PRIMARY KEY
@@ -98,14 +117,30 @@ def init() -> None:
                       "ALTER TABLE users ADD COLUMN consent_at TEXT",
                       "ALTER TABLE users ADD COLUMN doc_version TEXT",
                       "ALTER TABLE users ADD COLUMN channel_ok INTEGER NOT NULL DEFAULT 0",
+                      "ALTER TABLE users ADD COLUMN trial_used INTEGER NOT NULL DEFAULT 0",
+                      "ALTER TABLE users ADD COLUMN trial_expires_at TEXT",
+                      "ALTER TABLE users ADD COLUMN paid_subscription_ever INTEGER NOT NULL DEFAULT 0",
                       "ALTER TABLE orders ADD COLUMN promo_code TEXT",
                       "ALTER TABLE orders ADD COLUMN promo_days INTEGER NOT NULL DEFAULT 0",
+                      "ALTER TABLE orders ADD COLUMN order_type TEXT NOT NULL DEFAULT 'plan'",
+                      "ALTER TABLE orders ADD COLUMN provider TEXT NOT NULL DEFAULT ''",
+                      "ALTER TABLE orders ADD COLUMN currency TEXT NOT NULL DEFAULT 'RUB'",
+                      "ALTER TABLE orders ADD COLUMN telegram_payment_charge_id TEXT",
                       "ALTER TABLE subs ADD COLUMN hy2_text TEXT",
                       "ALTER TABLE subs ADD COLUMN hy2_text_de TEXT",):
             try:
                 _conn.execute(stmt)
             except sqlite3.OperationalError:
                 pass  # колонка уже есть
+        _conn.execute("UPDATE orders SET order_type='slot' WHERE plan_id='dev1' AND order_type='plan'")
+        _conn.execute("UPDATE orders SET provider=CASE WHEN via IN ('rollypay','rollypay_test') THEN 'rollypay' "
+                       "WHEN via='stars' THEN 'stars' ELSE via END WHERE provider=''")
+        _conn.execute("UPDATE users SET paid_subscription_ever=1 WHERE paid_subscription_ever=0 AND id IN ("
+                       "SELECT user_id FROM orders WHERE order_type='plan' "
+                       "AND plan_id NOT IN ('dev1','trial','trial48') AND paid_at IS NOT NULL "
+                       "AND via<>'rollypay_test')")
+        _conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_star_payment_charge "
+                       "ON star_payments(telegram_payment_charge_id)")
         _conn.commit()
 
 
@@ -259,29 +294,160 @@ def set_lang(uid: int, lang: str) -> None:
 
 
 # ── заказы ──
-def create_order(uid: int, plan_id: str, amount: int, via: str = "manual") -> int:
-    cur = _q("INSERT INTO orders(user_id, plan_id, amount, status, via, created_at) VALUES(?,?,?,?,?,?)",
-             uid, plan_id, amount, "new", via, iso(utcnow()))
-    return cur.lastrowid
+def create_order(uid: int, plan_id: str, amount: int, via: str = "manual", *,
+                 order_type: str | None = None, provider: str | None = None,
+                 currency: str = "RUB") -> int:
+    """Create a typed order; amount is denominated by currency (RUB or integer XTR Stars)."""
+    global _dirty
+    uid, plan_id, amount, via = int(uid), str(plan_id), int(amount), str(via)
+    order_type = str(order_type or ("slot" if plan_id == "dev1" else "plan"))
+    provider = str(provider or ({"rollypay_test": "rollypay"}.get(via, via)))
+    currency = str(currency)
+    with _lock:
+        _conn.execute("BEGIN IMMEDIATE")
+        try:
+            # A newly issued Stars slot invoice replaces the user's older unpaid Stars slot invoice.
+            # This prevents several live invoices from reserving the last device slot at once.
+            if via == "stars" and order_type == "slot":
+                _conn.execute("UPDATE orders SET status='expired' WHERE user_id=? AND order_type='slot' "
+                              "AND provider='stars' AND status='new'", (uid,))
+            cur = _conn.execute(
+                "INSERT INTO orders(user_id, plan_id, amount, status, via, created_at, order_type, provider, currency) "
+                "VALUES(?,?,?,?,?,?,?,?,?)",
+                (uid, plan_id, amount, "new", via, iso(utcnow()), order_type, provider, currency),
+            )
+            _conn.commit()
+            _dirty = True
+            return int(cur.lastrowid)
+        except Exception:
+            _conn.rollback()
+            raise
 
 
 def get_order(oid: int):
     return _one("SELECT * FROM orders WHERE id=?", oid)
 
 
-def find_open_order(uid: int, plan_id: str):
-    return _one("SELECT * FROM orders WHERE user_id=? AND plan_id=? AND status='new' ORDER BY id DESC LIMIT 1",
-                uid, plan_id)
+def find_open_order(uid: int, plan_id: str, provider: str | None = None,
+                    currency: str | None = None, via: str | None = None):
+    clauses = ["user_id=?", "plan_id=?", "status='new'"]
+    args: list[object] = [int(uid), str(plan_id)]
+    if provider is not None:
+        clauses.append("provider=?")
+        args.append(str(provider))
+    if currency is not None:
+        clauses.append("currency=?")
+        args.append(str(currency))
+    if via is not None:
+        clauses.append("via=?")
+        args.append(str(via))
+    return _one("SELECT * FROM orders WHERE " + " AND ".join(clauses)
+                + " ORDER BY id DESC LIMIT 1", *args)
 
 
 def set_order_status(oid: int, status: str, admin_id: int | None = None) -> None:
+    global _dirty
     paid_at = iso(utcnow()) if status == "paid" else None
-    _q("UPDATE orders SET status=?, decided_by=?, paid_at=COALESCE(?, paid_at) WHERE id=?",
-       status, admin_id, paid_at, oid)
+    with _lock:
+        _conn.execute("UPDATE orders SET status=?, decided_by=?, paid_at=COALESCE(?, paid_at) WHERE id=?",
+                      (status, admin_id, paid_at, int(oid)))
+        if status == "paid":
+            order = _conn.execute("SELECT user_id, plan_id, order_type, via FROM orders WHERE id=?",
+                                  (int(oid),)).fetchone()
+            if (order and order["order_type"] == "plan"
+                    and order["plan_id"] not in ("dev1", "trial", "trial48")
+                    and order["via"] != "rollypay_test"):
+                _conn.execute("UPDATE users SET paid_subscription_ever=1 WHERE id=?", (int(order["user_id"]),))
+        _conn.commit()
+        _dirty = True
 
 
 def set_payment_id(oid: int, payment_id: str) -> None:
     _q("UPDATE orders SET payment_id=? WHERE id=?", payment_id, oid)
+
+
+def record_stars_payment(*, charge_id: str, order_id: int, user_id: int, amount: int,
+                         order_type: str, currency: str = "XTR") -> str:
+    """Persist every Stars charge and deduplicate by Telegram charge ID.
+
+    Returns new/retry/duplicate/extra/invalid. Invalid or extra charges are recorded with applied=0
+    for reconciliation, but never create access.
+    """
+    global _dirty
+    charge_id = str(charge_id or "").strip()
+    order_id, user_id, amount = int(order_id), int(user_id), int(amount)
+    order_type, currency = str(order_type or "invalid")[:32], str(currency or "")[:16]
+    if not charge_id:
+        return "invalid"
+    now = iso(utcnow())
+    with _lock:
+        _conn.execute("BEGIN IMMEDIATE")
+        try:
+            previous = _conn.execute(
+                "SELECT order_id, user_id, amount, order_type, currency FROM star_payments "
+                "WHERE telegram_payment_charge_id=?", (charge_id,),
+            ).fetchone()
+            if previous:
+                same = (int(previous["order_id"]) == order_id and int(previous["user_id"]) == user_id
+                        and int(previous["amount"]) == amount and str(previous["order_type"]) == order_type
+                        and str(previous["currency"]) == currency)
+                _conn.commit()
+                return "duplicate" if same else "invalid"
+
+            order = _conn.execute("SELECT * FROM orders WHERE id=?", (order_id,)).fetchone() if order_id > 0 else None
+            valid = bool(
+                charge_id and amount > 0 and currency == "XTR" and order
+                and int(order["user_id"]) == user_id and int(order["amount"]) == amount
+                and str(order["order_type"]) == order_type and str(order["provider"]) == "stars"
+                and str(order["currency"]) == "XTR" and str(order["via"]) == "stars"
+            )
+            status = str(order["status"]) if valid else "invalid"
+            extra = valid and (status not in ("new", "paid")
+                               or (status == "paid" and bool(order["telegram_payment_charge_id"])))
+            applied = int(bool(valid and status in ("new", "paid") and not extra))
+            _conn.execute(
+                "INSERT INTO star_payments(telegram_payment_charge_id, order_id, user_id, amount, currency, "
+                "provider, order_type, created_at, applied) VALUES(?,?,?,?,?,?,?,?,?)",
+                (charge_id, order_id, user_id, amount, currency, "stars", order_type, now, applied),
+            )
+
+            if not valid:
+                _conn.commit()
+                _dirty = True
+                return "invalid"
+            if extra:
+                _conn.commit()
+                _dirty = True
+                return "extra"
+
+            _conn.execute(
+                "UPDATE orders SET status='paid', paid_at=COALESCE(paid_at, ?), payment_id=COALESCE(payment_id, ?), "
+                "telegram_payment_charge_id=COALESCE(telegram_payment_charge_id, ?), provider='stars', via='stars', "
+                "currency='XTR' WHERE id=?",
+                (now, charge_id, charge_id, order_id),
+            )
+            if order_type == "plan" and str(order["plan_id"]) not in ("dev1", "trial", "trial48"):
+                _conn.execute("UPDATE users SET paid_subscription_ever=1 WHERE id=?", (user_id,))
+            _conn.commit()
+            _dirty = True
+            return "retry" if status == "paid" else "new"
+        except sqlite3.IntegrityError:
+            _conn.rollback()
+            row = _conn.execute(
+                "SELECT order_id, user_id, amount, order_type, currency FROM star_payments "
+                "WHERE telegram_payment_charge_id=?", (charge_id,),
+            ).fetchone()
+            same = bool(row and int(row["order_id"]) == order_id and int(row["user_id"]) == user_id
+                        and int(row["amount"]) == amount and str(row["order_type"]) == order_type
+                        and str(row["currency"]) == currency)
+            return "duplicate" if same else "invalid"
+        except Exception:
+            _conn.rollback()
+            raise
+
+
+def get_star_payment(charge_id: str):
+    return _one("SELECT * FROM star_payments WHERE telegram_payment_charge_id=?", str(charge_id))
 
 
 def set_order_promo(oid: int, code: str | None, days: int = 0) -> None:
@@ -386,12 +552,17 @@ def stats() -> dict:
         "users": count_users(),
         "orders": {},
         "revenue": 0,
+        "stars_revenue": 0,
         "active_subs": _one("SELECT COUNT(*) c FROM subs WHERE active=1 AND expires_at>?", iso(utcnow()))["c"],
     }
-    for r in _all("SELECT status, COUNT(*) c, COALESCE(SUM(amount),0) s FROM orders GROUP BY status"):
-        out["orders"][r["status"]] = r["c"]
+    for r in _all("SELECT status, currency, COUNT(*) c, COALESCE(SUM(amount),0) s "
+                  "FROM orders GROUP BY status, currency"):
+        out["orders"][r["status"]] = out["orders"].get(r["status"], 0) + r["c"]
         if r["status"] in ("paid", "issued"):
-            out["revenue"] += r["s"]
+            if r["currency"] == "XTR":
+                out["stars_revenue"] += r["s"]
+            else:
+                out["revenue"] += r["s"]
     return out
 
 
@@ -424,6 +595,176 @@ def get_latest_sub(uid: int):
     return _one("SELECT * FROM subs WHERE user_id=? ORDER BY expires_at DESC LIMIT 1", uid)
 
 
+def has_paid_subscription(uid: int) -> bool:
+    """True if a paid plan has ever been confirmed (sandbox and device-only orders excluded)."""
+    row = _one("SELECT paid_subscription_ever FROM users WHERE id=?", int(uid))
+    if row and bool(row["paid_subscription_ever"]):
+        return True
+    row = _one(
+        "SELECT 1 FROM orders WHERE user_id=? AND order_type='plan' "
+        "AND plan_id NOT IN ('dev1','trial','trial48') AND paid_at IS NOT NULL "
+        "AND via<>'rollypay_test' LIMIT 1", int(uid),
+    )
+    return bool(row)
+
+
+def trial_available(uid: int) -> bool:
+    """Trial is one-time, with no active subscription and no paid-plan history.
+
+    A pending reservation remains retryable only with its original, unexpired expiry; trial_used is set
+    when provisioning completes, while the pending marker blocks a fresh grant after an interrupted attempt.
+    """
+    uid = int(uid)
+    row = _one("SELECT trial_used FROM users WHERE id=?", uid)
+    if not row or bool(row["trial_used"]) or has_paid_subscription(uid):
+        return False
+    pending = kv_get(f"trial_pending:{uid}")
+    if pending:
+        sub = _one("SELECT 1 FROM subs WHERE user_id=? AND plan_id='trial48' AND active=1 AND expires_at>? "
+                   "LIMIT 1", uid, iso(utcnow()))
+        return bool(sub)
+    return get_active_sub(uid) is None
+
+
+def prepare_trial(uid: int, *, plan_id: str, devices: int, duration_hours: int):
+    """Atomically reserve one trial and its fixed expiry; a retry reuses, never extends, the same grant."""
+    global _dirty
+    uid, devices, duration_hours = int(uid), int(devices), int(duration_hours)
+    now_dt = utcnow()
+    now = iso(now_dt)
+    pending_key = f"trial_pending:{uid}"
+    with _lock:
+        _conn.execute("BEGIN IMMEDIATE")
+        try:
+            user = _conn.execute("SELECT trial_used, paid_subscription_ever FROM users WHERE id=?", (uid,)).fetchone()
+            if not user:
+                _conn.rollback()
+                return None, "missing_user"
+            if bool(user["paid_subscription_ever"]):
+                _conn.rollback()
+                return None, "paid_history"
+
+            paid = _conn.execute(
+                "SELECT 1 FROM orders WHERE user_id=? AND order_type='plan' "
+                "AND plan_id NOT IN ('dev1','trial','trial48') AND paid_at IS NOT NULL "
+                "AND via<>'rollypay_test' LIMIT 1", (uid,),
+            ).fetchone()
+            if paid:
+                _conn.rollback()
+                return None, "paid_history"
+            if bool(user["trial_used"]):
+                _conn.rollback()
+                return None, "used"
+
+            pending = _conn.execute("SELECT value FROM kv WHERE key=?", (pending_key,)).fetchone()
+            if pending:
+                sub = _conn.execute(
+                    "SELECT * FROM subs WHERE user_id=? AND plan_id=? AND active=1 AND expires_at>? "
+                    "ORDER BY id DESC LIMIT 1", (uid, plan_id, now),
+                ).fetchone()
+                if sub:
+                    _conn.commit()
+                    return sub, "pending"
+                # Keep an expired/corrupt reservation: it must never become a fresh 48-hour grant.
+                _conn.rollback()
+                return None, "expired"
+
+            active = _conn.execute(
+                "SELECT 1 FROM subs WHERE user_id=? AND active=1 AND expires_at>? LIMIT 1", (uid, now)
+            ).fetchone()
+            if active:
+                _conn.rollback()
+                return None, "active_subscription"
+
+            expires_at = iso(now_dt + timedelta(hours=duration_hours))
+            cursor = _conn.execute(
+                "INSERT INTO subs(user_id, plan_id, devices, order_id, key_text, key_file_id, activated_at, expires_at) "
+                "VALUES(?,?,?,?,?,?,?,?)", (uid, plan_id, devices, None, None, None, now, expires_at),
+            )
+            sub = _conn.execute("SELECT * FROM subs WHERE id=?", (cursor.lastrowid,)).fetchone()
+            _conn.execute("UPDATE users SET trial_expires_at=? WHERE id=?", (expires_at, uid))
+            _conn.execute("INSERT INTO kv(key, value) VALUES(?,?) "
+                           "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (pending_key, expires_at))
+            _conn.commit()
+            _dirty = True
+            return sub, "created"
+        except Exception:
+            _conn.rollback()
+            raise
+
+
+def finalize_trial(uid: int) -> bool:
+    """Mark a trial used only after successful panel provisioning, then remove its retry markers."""
+    global _dirty
+    uid = int(uid)
+    with _lock:
+        _conn.execute("BEGIN IMMEDIATE")
+        try:
+            pending_key = f"trial_pending:{uid}"
+            pending = _conn.execute("SELECT 1 FROM kv WHERE key=?", (pending_key,)).fetchone()
+            trial = _conn.execute(
+                "SELECT 1 FROM subs WHERE user_id=? AND plan_id='trial48' AND active=1 AND expires_at>? LIMIT 1",
+                (uid, iso(utcnow())),
+            ).fetchone()
+            user = _conn.execute("SELECT trial_used, paid_subscription_ever FROM users WHERE id=?", (uid,)).fetchone()
+            if (not pending or not trial or not user or bool(user["trial_used"])
+                    or bool(user["paid_subscription_ever"])):
+                _conn.rollback()
+                return False
+            cur = _conn.execute("UPDATE users SET trial_used=1 WHERE id=? AND trial_used=0", (uid,))
+            if cur.rowcount != 1:
+                _conn.rollback()
+                return False
+            _conn.execute("DELETE FROM kv WHERE key=?", (pending_key,))
+            _conn.execute("DELETE FROM kv WHERE key=?", (f"trial_panel_synced:{uid}",))
+            _conn.commit()
+            _dirty = True
+            return True
+        except Exception:
+            _conn.rollback()
+            raise
+
+
+def trial_reminders_due(now_dt: datetime | None = None) -> list[dict]:
+    """Return unsent 2h/6h/expired trial reminders; paid upgrades suppress old trial reminders."""
+    from config import TRIAL_DURATION_HOURS, TRIAL_REMINDER_AFTER_HOURS, TRIAL_REMINDER_BEFORE_HOURS, TRIAL_PLAN_ID
+    now_dt = now_dt or utcnow()
+    now = iso(now_dt)
+    due: list[dict] = []
+    with _lock:
+        users = _conn.execute(
+            "SELECT u.id, u.trial_expires_at FROM users AS u WHERE u.trial_used=1 "
+            "AND u.trial_expires_at IS NOT NULL AND u.paid_subscription_ever=0 AND NOT EXISTS ("
+            "SELECT 1 FROM kv AS pending WHERE pending.key='trial_pending:' || u.id) AND NOT EXISTS ("
+            "SELECT 1 FROM subs AS s WHERE s.user_id=u.id AND s.active=1 AND s.expires_at>? AND s.plan_id<>?)",
+            (now, TRIAL_PLAN_ID),
+        ).fetchall()
+        for user in users:
+            uid, expires_at = int(user["id"]), str(user["trial_expires_at"])
+            original_expiry = parse(expires_at)
+            # A separate referral +5-day reward may extend a trial row; reminders follow its actual access end.
+            row = _conn.execute("SELECT MAX(expires_at) AS expires_at, MIN(activated_at) AS activated_at "
+                                "FROM subs WHERE user_id=? AND plan_id=?", (uid, TRIAL_PLAN_ID)).fetchone()
+            effective_expiry = max(original_expiry, parse(row["expires_at"])) if row and row["expires_at"] else original_expiry
+            starts_at = (parse(row["activated_at"]) if row and row["activated_at"]
+                         else original_expiry - timedelta(hours=TRIAL_DURATION_HOURS))
+            schedule = (
+                ("connected", starts_at + timedelta(hours=TRIAL_REMINDER_AFTER_HOURS)),
+                ("before_end", effective_expiry - timedelta(hours=TRIAL_REMINDER_BEFORE_HOURS)),
+                ("expired", effective_expiry),
+            )
+            for kind, send_after in schedule:
+                marker = f"trial_reminder_sent:{uid}:{kind}"
+                sent = _conn.execute("SELECT 1 FROM kv WHERE key=?", (marker,)).fetchone()
+                if not sent and now_dt >= send_after:
+                    due.append({"user_id": uid, "kind": kind, "trial_expires_at": iso(effective_expiry)})
+    return due
+
+
+def mark_trial_reminder(uid: int, kind: str) -> None:
+    kv_set(f"trial_reminder_sent:{int(uid)}:{kind}", iso(utcnow()))
+
+
 def get_user_referrer(uid: int) -> int | None:
     row = _one("SELECT ref_by FROM users WHERE id=?", int(uid))
     return int(row["ref_by"]) if row and row["ref_by"] is not None else None
@@ -432,6 +773,7 @@ def get_user_referrer(uid: int) -> int | None:
 def apply_referral_signup_bonus(invited_uid: int, referrer_uid: int, days: int,
                                 fallback_plan_id: str = "trial", fallback_devices: int = 1):
     """Apply one immediate signup bonus atomically; return (subscription, awarded, created_new_sub)."""
+    from config import TRIAL_PLAN_ID
     global _dirty
     invited_uid, referrer_uid, days = int(invited_uid), int(referrer_uid), int(days)
     if invited_uid == referrer_uid or days <= 0:
@@ -473,6 +815,8 @@ def apply_referral_signup_bonus(invited_uid: int, referrer_uid: int, days: int,
                 new_expiry = iso(parse(sub["expires_at"]) + timedelta(days=days))
                 _conn.execute("UPDATE subs SET expires_at=?, reminded_at=NULL WHERE id=?",
                               (new_expiry, sub["id"]))
+                if str(sub["plan_id"]).lower() == TRIAL_PLAN_ID:
+                    _conn.execute("UPDATE users SET trial_expires_at=? WHERE id=?", (new_expiry, referrer_uid))
                 sub = _conn.execute("SELECT * FROM subs WHERE id=?", (sub["id"],)).fetchone()
             else:
                 # Retain expired rows as history, but start a fresh active Basic grant.
@@ -495,8 +839,8 @@ def apply_referral_signup_bonus(invited_uid: int, referrer_uid: int, days: int,
 
 
 def apply_referral_contest_prize(uid: int, contest_id: str, days: int = 90,
-                                 fallback_plan_id: str = "b90", fallback_devices: int = 1):
-    """Apply one contest prize atomically; keep an active plan/devices or create a Basic grant."""
+                                 prize_plan_id: str = "p90", prize_devices: int = 3):
+    """Apply one Premium contest prize atomically; upgrade and extend active access or create Premium."""
     global _dirty
     uid, days = int(uid), int(days)
     contest_id = str(contest_id or "").strip()
@@ -532,8 +876,10 @@ def apply_referral_contest_prize(uid: int, contest_id: str, days: int = 90,
             created_new_sub = sub is None
             if sub:
                 new_expiry = iso(parse(sub["expires_at"]) + timedelta(days=days))
-                _conn.execute("UPDATE subs SET expires_at=?, reminded_at=NULL WHERE id=?",
-                              (new_expiry, sub["id"]))
+                # Prize is Premium: upgrade Basic immediately, add 90 days, and retain purchased device slots.
+                premium_devices = max(int(sub["devices"] or 0), int(prize_devices))
+                _conn.execute("UPDATE subs SET plan_id=?, devices=?, expires_at=?, reminded_at=NULL WHERE id=?",
+                              (prize_plan_id, premium_devices, new_expiry, sub["id"]))
                 sub = _conn.execute("SELECT * FROM subs WHERE id=?", (sub["id"],)).fetchone()
             else:
                 _conn.execute("UPDATE subs SET active=0 WHERE user_id=? AND active=1 AND expires_at<=?",
@@ -541,7 +887,7 @@ def apply_referral_contest_prize(uid: int, contest_id: str, days: int = 90,
                 _conn.execute(
                     "INSERT INTO subs(user_id, plan_id, devices, order_id, key_text, key_file_id, "
                     "activated_at, expires_at) VALUES(?,?,?,?,?,?,?,?)",
-                    (uid, fallback_plan_id, int(fallback_devices), None, None, None,
+                    (uid, prize_plan_id, int(prize_devices), None, None, None,
                      now, iso(now_dt + timedelta(days=days))),
                 )
                 sub_id = _conn.execute("SELECT last_insert_rowid()").fetchone()[0]
@@ -612,6 +958,8 @@ def create_or_extend_sub_once(uid: int, plan_id: str, days: int, devices: int, o
             )
             sub_id = cur.lastrowid
         _conn.execute("INSERT INTO kv(key, value) VALUES(?,?)", (marker_key, now))
+        if str(plan_id).lower() != "trial48":
+            _conn.execute("DELETE FROM kv WHERE key=?", (f"trial_pending:{int(uid)}",))
         sub = _conn.execute("SELECT * FROM subs WHERE id=?", (sub_id,)).fetchone()
         _conn.commit()
         _dirty = True
@@ -711,8 +1059,9 @@ def add_devices_once(uid: int, order_id: int, delta: int = 1,
 
 def subs_expiring_within(days: int):
     now = utcnow()
-    return _all("SELECT * FROM subs WHERE active=1 AND expires_at>? AND expires_at<=? AND reminded_at IS NULL",
-                iso(now), iso(now + timedelta(days=days)))
+    from config import TRIAL_PLAN_ID
+    return _all("SELECT * FROM subs WHERE active=1 AND plan_id<>? AND expires_at>? AND expires_at<=? "
+                "AND reminded_at IS NULL", TRIAL_PLAN_ID, iso(now), iso(now + timedelta(days=days)))
 
 
 def mark_reminded(sid: int) -> None:

@@ -7,8 +7,8 @@ from zoneinfo import ZoneInfo
 
 import db
 import keyboards as kb
-from config import BRAND, CABINET_URL, DEVICES_DEFAULT, DEVICES_MAX, DEVICE_ADDON_PRICE, DEVICE_ADDON_ID, \
-    PLAN_TITLE_EN, DISPLAY_TZ, PLAN_BY_ID, PLANS, REFERRAL_BONUS_DAYS, REFERRAL_INVITEE_BONUS_DAYS, TIERS, TIER_BY_PLAN, \
+from config import BRAND, CABINET_URL, DEVICES_DEFAULT, DEVICES_MAX, DEVICE_ADDON_PRICE, DEVICE_ADDON_ID, STARS_DEVICE_ADDON_PRICE, \
+    PLAN_TITLE_EN, DISPLAY_TZ, PLAN_BY_ID, PLANS, REFERRAL_BONUS_DAYS, REFERRAL_INVITEE_BONUS_DAYS, TIERS, TIER_BY_PLAN, TRIAL_PLAN_ID, \
     plan_allows_device_addons, plan_data_limit_gb, plan_device_limit, plan_devices
 from texts import days_word, devices_word, t
 
@@ -17,6 +17,10 @@ _TZ = ZoneInfo(DISPLAY_TZ)
 
 def fmt_date(iso_s: str) -> str:
     return db.parse(iso_s).astimezone(_TZ).strftime("%d.%m.%Y")
+
+
+def fmt_datetime(iso_s: str) -> str:
+    return db.parse(iso_s).astimezone(_TZ).strftime("%d.%m.%Y %H:%M")
 
 
 def days_left(iso_s: str) -> int:
@@ -33,6 +37,8 @@ def user_tag(user_row) -> str:
 
 
 def plan_title(plan_id: str, lang: str) -> str:
+    if str(plan_id).lower() == TRIAL_PLAN_ID:
+        return "Пробный период · 48 часов" if lang == "ru" else "Free trial · 48 hours"
     if str(plan_id).lower() == "trial":
         return "Базовая · бонус" if lang == "ru" else "Basic · bonus"
     p = PLAN_BY_ID.get(plan_id)
@@ -130,6 +136,10 @@ def about_text(lang: str) -> str:
     return base
 
 
+def partners_screen(lang: str) -> str:
+    return t(lang, "partners")
+
+
 def plans_screen(lang: str) -> str:
     """Шаг 1: «Покупка подписки» — что получаете + выбор уровня."""
     return "\n".join([
@@ -158,9 +168,11 @@ def tier_screen(lang: str, tier_id: str) -> str:
         lines += [t(lang, "tier_basic_traffic", gb=per_month), t(lang, "tier_basic_limits", rows=rows),
                   t(lang, "tier_basic_total")]
     else:
-        lines += [t(lang, f"{k}_feat1"), t(lang, f"{k}_feat2", gb=tier.data_limit_gb), t(lang, f"{k}_feat3")]
+        lines += [t(lang, f"{k}_feat1"), t(lang, f"{k}_feat2", gb=tier.data_limit_gb),
+                  t(lang, f"{k}_feat3"), t(lang, "tier_premium_feat4")]
     lines.append(t(lang, "tier_devices", dev=tier.devices))
-    lines.append(t(lang, "tier_devices_addon", max=DEVICES_MAX, price=kb.money(DEVICE_ADDON_PRICE)))
+    addon_prices = f"{kb.money(DEVICE_ADDON_PRICE)} / {STARS_DEVICE_ADDON_PRICE} Stars"
+    lines.append(t(lang, "tier_devices_addon", max=DEVICES_MAX, price=addon_prices))
     lines += ["", t(lang, "tier_choose")]
     return "\n".join(lines)
 
@@ -171,12 +183,15 @@ def plan_screen(lang: str, plan_id: str) -> str:
 
 def _plan_screen_raw(lang: str, plan_id: str) -> str:
     if plan_id == DEVICE_ADDON_ID:
+        rub_cost = kb.money(DEVICE_ADDON_PRICE)
+        stars_cost = f"{STARS_DEVICE_ADDON_PRICE} Stars"
+        price_line = (f"💰 Стоимость: <b>{rub_cost} или {stars_cost}</b>" if lang == "ru"
+                      else f"💰 Price: <b>{rub_cost} or {stars_cost}</b>")
         return (f"📱 <b>{'+1 устройство Basic/Premium' if lang == 'ru' else '+1 Basic/Premium device'}</b>\n\n"
-                f"💰 Стоимость: <b>{kb.money(DEVICE_ADDON_PRICE)}</b>\n\n" +
+                f"{price_line}\n\n" +
                 ("Доступно при активной подписке Basic или Premium. Ссылка останется прежней — увеличится лимит устройств." if lang == "ru"
                  else "Available with an active Basic or Premium subscription. Your link stays the same; the device limit increases.") + "\n\n" +
-                ("Нажмите «Оплатить» — откроется страница оплаты." if lang == "ru"
-                 else "Tap “Pay” to open the payment page."))
+                ("Выберите способ оплаты ниже." if lang == "ru" else "Choose a payment method below."))
     p = PLAN_BY_ID[plan_id]
     save = t(lang, "plan_save", note=p.note) if p.note else ""
     lim = plan_data_limit_gb(plan_id)
@@ -226,6 +241,8 @@ def devices_screen(uid: int, lang: str) -> str | None:
     sub = db.get_active_sub(uid)
     if not sub:
         return None
+    if str(sub["plan_id"]).lower() == TRIAL_PLAN_ID:
+        return t(lang, "trial_device_addon_blocked")
     if not plan_allows_device_addons(sub["plan_id"]):
         return t(lang, "device_addon_premium_only")
     devices = plan_device_limit(sub["plan_id"], sub["devices"])

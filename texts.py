@@ -65,6 +65,7 @@ T = {
     "tier_premium_feat1": {"ru": "♾ Безлимит без дневного лимита", "en": "♾ Unlimited, no daily cap"},
     "tier_premium_feat2": {"ru": "🚀 Максимальная скорость на сервере", "en": "🚀 Maximum server speed"},
     "tier_premium_feat3": {"ru": "🌍 Стабильная скорость в любое время", "en": "🌍 Stable speed at any time"},
+    "tier_premium_feat4": {"ru": "📡 LTE-локации для устойчивого подключения и обхода глушилок", "en": "📡 LTE locations for resilient connectivity when networks are throttled or disrupted"},
     "tier_basic_traffic": {"ru": "📶 Трафик: <b>{gb} ГБ</b> за каждый месяц подписки", "en": "📶 Traffic: <b>{gb} GB</b> for every month"},
     "tier_basic_limits": {"ru": "📊 {rows}", "en": "📊 {rows}"},
     "tier_basic_total": {"ru": "📏 Лимит общий на весь срок — не сбрасывается", "en": "📏 The cap covers the whole period — no resets"},
@@ -93,6 +94,76 @@ T = {
         "en": "↩️ Back to checkout — tap “Pay” once more:",
     },
     "channel_thanks": {"ru": "🎉 Спасибо! Все разделы открыты.", "en": "🎉 Thanks! All sections unlocked."},
+    "trial_channel_gate": {
+        "ru": "📢 <b>Подпишитесь на канал, чтобы получить бесплатный trial.</b>\n\nПосле подписки нажмите «✅ Проверить подписку». Это условие относится только к пробному периоду; меню, покупки и остальные функции доступны без проверки.",
+        "en": "📢 <b>Subscribe to the channel to claim the free trial.</b>\n\nAfter joining, tap “✅ Check subscription”. This requirement applies only to the trial; the menu, purchases and other features work without this check.",
+    },
+    "trial_channel_not_member": {
+        "ru": "Подписку пока не удалось подтвердить. Вступите в канал и нажмите «✅ Проверить подписку» ещё раз.",
+        "en": "We could not confirm your membership yet. Join the channel, then tap “✅ Check subscription” again.",
+    },
+    "trial_channel_unavailable": {
+        "ru": "⚠️ Сейчас не удалось проверить подписку на канал. Пробный доступ не выдан. Попробуйте позже или напишите в поддержку — остальные функции бота работают.",
+        "en": "⚠️ We could not verify channel membership right now, so no trial was issued. Try again later or contact support; the rest of the bot still works.",
+    },
+    "trial_not_available": {
+        "ru": "Пробный доступ недоступен: он выдаётся один раз и только пользователям без оплаченных подписок.",
+        "en": "The trial is unavailable: it is one-time and reserved for users with no paid subscription history.",
+    },
+    "trial_service_unavailable": {
+        "ru": "⚠️ Автовыдача пробного доступа временно недоступна. Попробуйте позже или напишите в поддержку.",
+        "en": "⚠️ Trial provisioning is temporarily unavailable. Try again later or contact support.",
+    },
+    "trial_issue_error": {
+        "ru": "⚠️ Пробный доступ пока не удалось настроить. Заявка сохранена — попробуйте ещё раз позже или напишите в поддержку.",
+        "en": "⚠️ We could not set up the trial yet. Your request is saved; try again later or contact support.",
+    },
+    "trial_ready": {
+        "ru": ("🎁 <b>Пробный доступ активирован!</b>\n\n"
+               "⏳ Срок: <b>2 дня</b> · 📶 Трафик: <b>3 ГБ всего</b> · 📱 Устройство: <b>1</b>\n"
+               "📅 Действует до: <b>{expires}</b>\n\n"
+               "🔌 <b>Как подключить через Happ:</b> установите Happ → нажмите «+» → добавьте подписку по ссылке ниже → включите подключение.\n\n"
+               "🔑 Ваша ссылка:\n<code>{url}</code>"),
+        "en": ("🎁 <b>Your free trial is active!</b>\n\n"
+               "⏳ Duration: <b>2 days</b> · 📶 Traffic: <b>3 GB total</b> · 📱 Devices: <b>1</b>\n"
+               "📅 Valid until: <b>{expires}</b>\n\n"
+               "🔌 <b>Connect with Happ:</b> install Happ → tap “+” → add a subscription using the link below → connect.\n\n"
+               "🔑 Your link:\n<code>{url}</code>"),
+    },
+    "trial_reminder_connected": {
+        "ru": "🎁 Прошло 2 часа с начала пробного доступа. Удалось подключиться через Happ? Если нужна помощь, нажмите «Как подключить» или напишите в поддержку.",
+        "en": "🎁 It has been 2 hours since your trial started. Were you able to connect with Happ? Tap “How to connect” or contact support if you need help.",
+    },
+    "trial_reminder_before_end": {
+        "ru": "⏳ До окончания пробного доступа осталось около 6 часов. Чтобы продолжить пользоваться VPN без перерыва, выберите Basic или Premium.",
+        "en": "⏳ Your trial ends in about 6 hours. Choose Basic or Premium to keep using the VPN without interruption.",
+    },
+    "trial_reminder_expired": {
+        "ru": "⌛ Пробный доступ закончился. Продлите VPN на Basic или Premium. И не забудьте: за каждого нового пользователя, который впервые запустит бота по вашей ссылке, пригласившему начисляется <b>+5 дней</b>.",
+        "en": "⌛ Your free trial has ended. Renew with Basic or Premium. Remember: invite a new user to start the bot through your link and the inviter gets <b>+5 days</b>.",
+    },
+    "trial_connected_thanks": {
+        "ru": "Здорово! Если подключение пропадёт — инструкция и поддержка всегда доступны в меню.",
+        "en": "Great! If your connection stops working, the setup guide and support are always in the menu.",
+    },
+    "partners": {
+        "ru": ("🤝 <b>Сотрудничество с ZunoVPN</b>\n\n"
+               "Рассматриваем рекламные размещения и обзоры, взаимные публикации, партнёрские и реферальные форматы.\n\n"
+               "Чтобы обсудить предложение, пришлите:\n"
+               "• ссылку на канал, блог или площадку;\n"
+               "• тематику и описание аудитории;\n"
+               "• охваты/просмотры и географию;\n"
+               "• желаемый формат, сроки и условия.\n\n"
+               "Нажмите кнопку ниже — сообщение менеджеру будет заполнено заранее."),
+        "en": ("🤝 <b>Partner with ZunoVPN</b>\n\n"
+               "We consider ad placements and reviews, cross-promotion, and partner or referral formats.\n\n"
+               "Please include:\n"
+               "• a link to your channel, blog or platform;\n"
+               "• its topic and audience profile;\n"
+               "• reach/views and geography;\n"
+               "• your preferred format, timing and terms.\n\n"
+               "Tap the button below to open a pre-filled message to our manager."),
+    },
     "need_sub_alert": {"ru": "🔒 Раздел доступен при активной подписке", "en": "🔒 This section requires an active subscription"},
     "need_sub": {
         "ru": ("🔒 <b>Раздел доступен при активной подписке</b>\n\n"
@@ -121,12 +192,12 @@ T = {
     "plan_view": {
         "ru": ("{badge}<b>{title}</b>\n\n⏳ Срок: <b>{days} {dd}</b>\n📱 Устройств включено: <b>{devices}</b>\n"
                "♾ Трафик: {traffic}{save}\n💰 Стоимость: <b>{price}</b>\n\n"
-               "Нажмите «Оплатить» — откроется страница Rolly Pay. Доступны СБП, криптовалюта, Crypto Bot и xRocket. "
-               "После оплаты ключ придет сюда автоматически."),
+               "Выберите способ оплаты ниже: рублями через Rolly Pay/перевод или Telegram Stars. "
+               "После подтверждения платежа ключ придёт сюда автоматически."),
         "en": ("{badge}<b>{title}</b>\n\n⏳ Period: <b>{days} {dd}</b>\n📱 Devices included: <b>{devices}</b>\n"
                "♾ Traffic: {traffic}{save}\n💰 Price: <b>{price}</b>\n\n"
-               "Tap “Pay” to open the Rolly Pay page. Available methods: SBP, cryptocurrency, Crypto Bot, and xRocket. "
-               "Your key will arrive here automatically."),
+               "Choose a payment method below: RUB via Rolly Pay/bank transfer, or Telegram Stars. "
+               "Your key will arrive here automatically after payment is confirmed."),
     },
     "plan_save": {"ru": "\n💰 Экономия {note}", "en": "\n💰 Save {note}"},
     "pay_url_screen": {
@@ -164,6 +235,22 @@ T = {
     "pay_error": {
         "ru": "⚠️ Не удалось создать платеж. Попробуйте еще раз через минуту или напишите в поддержку.",
         "en": "⚠️ Couldn’t create the payment. Try again in a minute or contact support.",
+    },
+    "stars_invoice_error": {
+        "ru": "⚠️ Не удалось открыть счёт Telegram Stars. Попробуйте ещё раз или напишите в поддержку.",
+        "en": "⚠️ Could not create the Telegram Stars invoice. Try again or contact support.",
+    },
+    "stars_payment_received": {
+        "ru": "⭐ Платёж в Telegram Stars получен. Сейчас оформим доступ и пришлём ссылку в этот чат.",
+        "en": "⭐ Telegram Stars payment received. We are setting up your access and will send the link here.",
+    },
+    "stars_payment_review": {
+        "ru": "⭐ Платёж получен, но заказ не удалось автоматически сопоставить. Поддержка уведомлена и проверит оплату.",
+        "en": "⭐ Payment received, but the order could not be matched automatically. Support has been notified to review it.",
+    },
+    "stars_payment_extra": {
+        "ru": "⚠️ Похоже, по одному счёту прошёл повторный платёж. Доступ не начислялся повторно; поддержка уведомлена для проверки возврата.",
+        "en": "⚠️ A duplicate payment may have been made for one invoice. Access was not granted twice; support has been notified to review a refund.",
     },
     "sub_revoked": {
         "ru": "⛔ <b>Доступ приостановлен</b>\n\nБанк вернул платёж по заказу <b>#{oid}</b> ({what}). Если это ошибка — напишите в поддержку, разберёмся.",
@@ -228,6 +315,10 @@ T = {
         "ru": "⛔ Дополнительные слоты доступны только на активной подписке Basic или Premium.",
         "en": "⛔ Extra slots are available only on an active Basic or Premium subscription.",
     },
+    "trial_device_addon_blocked": {
+        "ru": "📱 В пробном доступе разрешено 1 устройство. Докупка слотов доступна после перехода на Basic или Premium.",
+        "en": "📱 The trial includes 1 device. Extra slots are available after switching to Basic or Premium.",
+    },
     "device_addon_payment_review": {
         "ru": "⚠️ Дополнительный слот не начислен. Поддержка уведомлена и проверит оплаченный заказ.",
         "en": "⚠️ The extra slot was not added. Support has been notified to review the paid order.",
@@ -247,16 +338,16 @@ T = {
         "en": "🎁 +{days} {dd} for your new friend has been credited. Access synchronization is delayed — support has been notified.",
     },
     "referral_contest_prize_existing": {
-        "ru": "🏆 <b>Вы в топ-{winners} реферального конкурса!</b>\nПриз: ещё {days} {dd} VPN. Ваш тариф и лимит устройств сохранены; доступ действует до <b>{expires}</b>.\n\n🔑 Ваша ссылка:\n<code>{url}</code>",
-        "en": "🏆 <b>You placed in the referral contest top {winners}!</b>\nPrize: {days} {dd} of VPN. Your plan and device limit are unchanged; access is valid until <b>{expires}</b>.\n\n🔑 Your link:\n<code>{url}</code>",
+        "ru": "🏆 <b>Вы в топ-{winners} реферального конкурса!</b>\nВаш приз — Premium на {days} {dd}: тариф повышен до Premium, срок увеличен на {days} {dd}. Лимит устройств — не меньше 3; уже оплаченные дополнительные слоты сохранены. Доступ действует до <b>{expires}</b>.\n\n🔑 Ваша ссылка:\n<code>{url}</code>",
+        "en": "🏆 <b>You placed in the referral contest top {winners}!</b>\nYour prize is {days} {dd} of Premium: your plan is now Premium and its expiry has been extended by {days} {dd}. The device limit is at least 3; any paid extra slots are preserved. Access is valid until <b>{expires}</b>.\n\n🔑 Your link:\n<code>{url}</code>",
     },
     "referral_contest_prize_new": {
-        "ru": "🏆 <b>Вы в топ-{winners} реферального конкурса!</b>\nПриз: Basic на {days} {dd} VPN, действует до <b>{expires}</b>, 1 устройство.\n\n🔑 Ваша готовая ссылка:\n<code>{url}</code>",
-        "en": "🏆 <b>You placed in the referral contest top {winners}!</b>\nPrize: Basic VPN for {days} {dd}, valid until <b>{expires}</b>, 1 device.\n\n🔑 Your ready-to-use link:\n<code>{url}</code>",
+        "ru": "🏆 <b>Вы в топ-{winners} реферального конкурса!</b>\nВаш приз — подписка Premium на {days} {dd}, действует до <b>{expires}</b>, 3 устройства.\n\n🔑 Ваша готовая ссылка:\n<code>{url}</code>",
+        "en": "🏆 <b>You placed in the referral contest top {winners}!</b>\nYour prize is a Premium subscription for {days} {dd}, valid until <b>{expires}</b>, with 3 devices.\n\n🔑 Your ready-to-use link:\n<code>{url}</code>",
     },
     "referral_contest_prize_sync_failed": {
-        "ru": "🏆 Приз конкурса (+{days} {dd} VPN) начислен. Синхронизация доступа задержалась — поддержка уведомлена.",
-        "en": "🏆 Your contest prize (+{days} {dd} of VPN) was credited. Access synchronization is delayed — support has been notified.",
+        "ru": "🏆 Приз конкурса — Premium на {days} {dd} — начислен. Синхронизация доступа задержалась; поддержка уведомлена.",
+        "en": "🏆 Your Premium contest prize for {days} {dd} was credited. Access synchronization is delayed — support has been notified.",
     },
     # ── рефералка: бонус приглашённому + подсказка «делиться в личке» ──
     "ref_invitee_bonus": {
@@ -381,12 +472,12 @@ T = {
         "en": f"\n🎁 Get <b>+{REFERRAL_BONUS_DAYS} {days_word('en', REFERRAL_BONUS_DAYS)}</b> as soon as a new user starts the bot through your link. If you have no active plan, a Basic subscription is created.",
     },
     "referral_contest_active": {
-        "ru": f"\n🏆 Идёт {REFERRAL_CONTEST_DAYS}-дневная акция: топ-{REFERRAL_CONTEST_WINNERS} по новым регистрациям получат по 3 месяца VPN ({REFERRAL_CONTEST_PRIZE_DAYS} дней). Ваш результат: <b>{{n}}</b>. Завершение: <b>{{end}}</b>.",
-        "en": f"\n🏆 The {REFERRAL_CONTEST_DAYS}-day contest is live: the top {REFERRAL_CONTEST_WINNERS} by new registrations win 3 months ({REFERRAL_CONTEST_PRIZE_DAYS} days) of VPN each. Your count: <b>{{n}}</b>. Ends: <b>{{end}}</b>.",
+        "ru": f"\n🏆 Идёт {REFERRAL_CONTEST_DAYS}-дневная акция: топ-{REFERRAL_CONTEST_WINNERS} по новым регистрациям получат по 3 месяца Premium VPN ({REFERRAL_CONTEST_PRIZE_DAYS} дней). Ваш результат: <b>{{n}}</b>. Завершение: <b>{{end}}</b>.",
+        "en": f"\n🏆 The {REFERRAL_CONTEST_DAYS}-day contest is live: the top {REFERRAL_CONTEST_WINNERS} by new registrations win 3 months ({REFERRAL_CONTEST_PRIZE_DAYS} days) of Premium VPN each. Your count: <b>{{n}}</b>. Ends: <b>{{end}}</b>.",
     },
     "referral_contest_ending": {
-        "ru": "\n🏆 Приём участников завершён, подводим итоги конкурса. Победители получат по 3 месяца VPN.",
-        "en": "\n🏆 Entries are closed; contest results are being finalized. Winners get 3 months of VPN each.",
+        "ru": "\n🏆 Приём участников завершён, подводим итоги. Победители получат по 3 месяца Premium VPN.",
+        "en": "\n🏆 Entries are closed; contest results are being finalized. Winners get 3 months of Premium VPN each.",
     },
     "referral_contest_finished": {
         "ru": "\n🏆 Реферальный конкурс завершён. Спасибо за участие!",
@@ -436,7 +527,7 @@ ADMIN_HELP = (
     "/channel — проверить подключение канала\n"
     "/stats — статистика\n"
     "/users — последние пользователи\n"
-    "/refcontest start|status|top|finish — 14-дневный конкурс рефералов и призы\n"
+    "/refcontest start|status|top|finish — 11-дневный конкурс рефералов и призы\n"
     "/grant &lt;user_id&gt; &lt;plan&gt; — выдать доступ вручную (тест/подарок)\n"
     "/paytest [тариф] — тестовый платёж RollyPay (sandbox, без денег)\n"
     "/revoke &lt;user_id&gt; — отключить доступ (удалить из панели, погасить подписки)\n"

@@ -2,6 +2,7 @@
 """Клиентская часть: вступительная карточка, главный экран (кнопки внутри сообщения), тарифы, оплата,
 устройства, приглашение, поддержка, язык. Нижней клавиатуры нет — всё кликабельно в чате."""
 import logging
+from html import escape
 from pathlib import Path
 
 from aiogram import Bot, F, Router
@@ -9,7 +10,8 @@ from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import BaseFilter, Command, CommandStart, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import CallbackQuery, ChatMemberUpdated, FSInputFile, Message, ReplyKeyboardRemove
+from aiogram.types import (CallbackQuery, ChatMemberUpdated, FSInputFile, LabeledPrice, Message,
+                           PreCheckoutQuery, ReplyKeyboardRemove)
 
 import channel
 import config
@@ -65,9 +67,11 @@ def _attach_promo(uid: int, oid: int, code: str | None) -> None:
         db.set_order_promo(oid, None, 0)
 
 
-def _find_open_order_at_price(uid: int, plan_id: str, price: int):
-    """Do not reuse an open invoice created at a previous tariff/add-on price."""
-    order = db.find_open_order(uid, plan_id)
+def _find_open_order_at_price(uid: int, plan_id: str, price: int, *,
+                              provider: str | None = None, via: str | None = None,
+                              currency: str | None = None):
+    """Reuse only an invoice from the same provider/currency; expire stale-price RUB orders."""
+    order = db.find_open_order(uid, plan_id, provider=provider, currency=currency, via=via)
     if order and int(order["amount"]) != int(price):
         # Keep any late payment tied to its original amount/order; create a fresh order below.
         db.set_order_status(int(order["id"]), "expired")
@@ -154,6 +158,8 @@ async def show_devices(bot: Bot, uid: int, lang: str) -> None:
     sub = db.get_active_sub(uid)
     if not sub:
         return await bot.send_message(uid, texts.t(lang, "no_sub_for_devices"))
+    if str(sub["plan_id"]).lower() == config.TRIAL_PLAN_ID:
+        return await bot.send_message(uid, texts.t(lang, "trial_device_addon_blocked"))
     limit = config.plan_device_limit(sub["plan_id"], sub["devices"])
     if not config.plan_allows_device_addons(sub["plan_id"]):
         return await bot.send_message(uid, texts.t(lang, "device_addon_premium_only"))
@@ -281,7 +287,7 @@ async def cmd_menu(m: Message, bot: Bot):
     await send_main(bot, m.from_user.id, remove_kb=True)
 
 
-@router.message(Command("my", "invite", "support", "about", "devices", "lang"))
+@router.message(Command("my", "invite", "support", "about", "devices", "lang", "partners"))
 async def cmd_sections(m: Message, bot: Bot):
     cmd = (m.text or "").split(maxsplit=1)[0].lstrip("/").split("@")[0]
     uid, lang = m.from_user.id, L(m.from_user.id)
@@ -293,6 +299,9 @@ async def cmd_sections(m: Message, bot: Bot):
         await bot.send_message(uid, texts.t(lang, "support"), disable_web_page_preview=True)
     elif cmd == "about":
         await bot.send_message(uid, screens.about_text(lang), reply_markup=kb.about(lang),
+                               disable_web_page_preview=True)
+    elif cmd == "partners":
+        await bot.send_message(uid, screens.partners_screen(lang), reply_markup=kb.partners(lang),
                                disable_web_page_preview=True)
     elif cmd == "devices":
         await show_devices(bot, uid, lang)
@@ -385,32 +394,68 @@ async def cb_menu(cb: CallbackQuery, bot: Bot):
     await edit(cb, screens.main_screen(cb.from_user.id, lang), kb.main_inline(lang, cb.from_user.id))
 
 
-_pending_buy: dict[int, str] = {}   # uid -> plan_id: что человек пытался оплатить, когда упёрся в подписку
-
-
-
 @router.callback_query(F.data == "chcheck")
 async def cb_chcheck(cb: CallbackQuery, bot: Bot):
-    """«✅ Я подписался» — перепроверяем подписку на канал и возвращаем туда, где человек остановился."""
-    uid, lang = cb.from_user.id, L(cb.from_user.id)
-    if await channel.is_subscribed(bot, uid):
-        db.set_channel_ok(uid, True)
+    """Legacy callback: channel membership is required only for the trial flow now."""
+    await cb.answer("Проверка подписки нужна только для пробного доступа." if L(cb.from_user.id) == "ru"
+                    else "Channel membership is checked only for the free trial.", show_alert=True)
+
+
+async def _trial_claim(cb: CallbackQuery, bot: Bot) -> None:
+    uid, lang = int(cb.from_user.id), L(cb.from_user.id)
+    if not db.trial_available(uid):
+        return await edit(cb, texts.t(lang, "trial_not_available"), kb.main_inline(lang, uid))
+
+    member = await channel.trial_membership(bot, uid)
+    if member is None:
+        return await edit(cb, texts.t(lang, "trial_channel_unavailable"), kb.main_inline(lang, uid))
+    if not member:
+        return await edit(cb, texts.t(lang, "trial_channel_gate"), kb.trial_gate(lang))
+
+    await cb.answer("Выдаём пробный доступ…" if lang == "ru" else "Setting up your trial…")
+    result = await service.grant_trial(bot, uid)
+    if result == "issued":
         try:
-            await cb.message.edit_reply_markup(reply_markup=None)
-        except TelegramAPIError:
-            pass
-        await cb.answer(texts.t(lang, "channel_thanks"))
-        pid = _pending_buy.pop(uid, None)
-        if pid and pid in PLAN_BY_ID:   # возвращаем к оплате того же тарифа
-            await bot.send_message(uid, texts.t(lang, "channel_back_to_pay"),
-                                   disable_web_page_preview=True)
-            await bot.send_message(uid, screens.plan_screen(lang, pid),
-                                   reply_markup=kb.plan_confirm(lang, pid, _promo_for(uid)),
-                                   disable_web_page_preview=True)
-        else:
+            await cb.message.edit_text(screens.main_screen(uid, lang), reply_markup=kb.main_inline(lang, uid),
+                                       disable_web_page_preview=True)
+        except Exception:  # noqa: BLE001
             await send_main(bot, uid)
+        return
+    if result == "provision_error":
+        return  # service already sent a safe error message and logged/notified admins
+    if result == "service_unavailable":
+        text = texts.t(lang, "trial_service_unavailable")
     else:
-        await cb.answer(texts.t(lang, "channel_still"), show_alert=True)
+        text = texts.t(lang, "trial_not_available")
+    try:
+        await cb.message.edit_text(text, reply_markup=kb.main_inline(lang, uid), disable_web_page_preview=True)
+    except Exception:  # noqa: BLE001
+        await bot.send_message(uid, text, reply_markup=kb.main_inline(lang, uid), disable_web_page_preview=True)
+
+
+@router.callback_query(F.data.in_(("trial:get", "trial:check")))
+async def cb_trial_claim(cb: CallbackQuery, bot: Bot):
+    await _trial_claim(cb, bot)
+
+
+@router.callback_query(F.data == "trial:connected")
+async def cb_trial_connected(cb: CallbackQuery):
+    await cb.answer(texts.t(L(cb.from_user.id), "trial_connected_thanks"), show_alert=True)
+
+
+@router.callback_query(F.data == "trial:invite")
+async def cb_trial_invite(cb: CallbackQuery, bot: Bot):
+    # Referral access is independent of the trial's channel gate and stays available after expiry.
+    await cb.answer()
+    await show_invite(bot, cb.from_user.id, L(cb.from_user.id))
+
+
+@router.callback_query(F.data == "partners")
+async def cb_partners(cb: CallbackQuery, bot: Bot):
+    await cb.answer()
+    lang = L(cb.from_user.id)
+    await bot.send_message(cb.from_user.id, screens.partners_screen(lang), reply_markup=kb.partners(lang),
+                           disable_web_page_preview=True)
 
 
 @router.callback_query(F.data == "plans")
@@ -439,6 +484,8 @@ async def cb_plan(cb: CallbackQuery):
         sub = db.get_active_sub(cb.from_user.id)
         if not sub:
             return await cb.answer(texts.t(lang, "no_sub_for_devices"), show_alert=True)
+        if str(sub["plan_id"]).lower() == config.TRIAL_PLAN_ID:
+            return await cb.answer(texts.t(lang, "trial_device_addon_blocked"), show_alert=True)
         limit = config.plan_device_limit(sub["plan_id"], sub["devices"])
         if not config.plan_allows_device_addons(sub["plan_id"]):
             return await cb.answer(texts.t(lang, "device_addon_premium_only"), show_alert=True)
@@ -447,36 +494,116 @@ async def cb_plan(cb: CallbackQuery):
     await edit(cb, screens.plan_screen(lang, pid), kb.plan_confirm(lang, pid, _promo_for(cb.from_user.id)))
 
 
+def _make_stars_payload(order_type: str, code: str, uid: int, oid: int, quantity: int = 0) -> str:
+    if order_type == "slot":
+        payload = f"zuno:v1:slot:{code}:{int(quantity)}:{int(uid)}:{int(oid)}"
+    else:
+        payload = f"zuno:v1:plan:{code}:{int(uid)}:{int(oid)}"
+    if len(payload.encode("utf-8")) > 128:
+        raise ValueError("Telegram invoice payload exceeds 128 bytes")
+    return payload
+
+
+def _parse_stars_payload(payload: str) -> dict | None:
+    try:
+        parts = str(payload or "").split(":")
+        if parts[:2] != ["zuno", "v1"]:
+            return None
+        if len(parts) == 6 and parts[2] == "plan":
+            _, _, _, code, uid, oid = parts
+            if code not in PLAN_BY_ID:
+                return None
+            return {"order_type": "plan", "code": code, "quantity": 0,
+                    "user_id": int(uid), "order_id": int(oid)}
+        if len(parts) == 7 and parts[2] == "slot":
+            _, _, _, code, quantity, uid, oid = parts
+            if code != DEVICE_ADDON_ID or int(quantity) != 1:
+                return None
+            return {"order_type": "slot", "code": code, "quantity": 1,
+                    "user_id": int(uid), "order_id": int(oid)}
+    except (TypeError, ValueError):
+        return None
+    return None
+
+
+def _slot_purchase_error(uid: int, lang: str) -> str | None:
+    sub = db.get_active_sub(uid)
+    if not sub:
+        return texts.t(lang, "no_sub_for_devices")
+    if str(sub["plan_id"]).lower() == config.TRIAL_PLAN_ID:
+        return texts.t(lang, "trial_device_addon_blocked")
+    if not config.plan_allows_device_addons(sub["plan_id"]):
+        return texts.t(lang, "device_addon_premium_only")
+    limit = config.plan_device_limit(sub["plan_id"], sub["devices"])
+    if limit >= DEVICES_MAX:
+        return texts.t(lang, "devices_max", max=DEVICES_MAX)
+    return None
+
+
 @router.callback_query(F.data.startswith("buy:"))
 async def cb_buy(cb: CallbackQuery, bot: Bot):
-    pid = cb.data.split(":", 1)[1]
+    parts = (cb.data or "").split(":")
+    if len(parts) not in (2, 3) or not parts[1]:
+        return await cb.answer("Недоступно", show_alert=True)
+    pid = parts[1]
+    currency = parts[2].lower() if len(parts) == 3 else "rub"  # old cards default to RUB
     uid = cb.from_user.id
     lang = L(uid)
+    if currency not in {"rub", "stars"}:
+        return await cb.answer("Недоступно", show_alert=True)
+
     if pid == DEVICE_ADDON_ID:
-        sub = db.get_active_sub(uid)
-        if not sub:
-            return await cb.answer(texts.t(lang, "no_sub_for_devices"), show_alert=True)
-        limit = config.plan_device_limit(sub["plan_id"], sub["devices"])
-        if not config.plan_allows_device_addons(sub["plan_id"]):
-            return await cb.answer(texts.t(lang, "device_addon_premium_only"), show_alert=True)
-        if limit >= DEVICES_MAX:
-            return await cb.answer(texts.t(lang, "devices_max", max=DEVICES_MAX), show_alert=True)
-    if not await channel.require(bot, uid, lang, force=True):
-        _pending_buy[uid] = pid      # запоминаем, что оплачивали — вернём сюда после подписки
-        return await cb.answer()
-    if pid == DEVICE_ADDON_ID:
-        title, price = "+1 устройство", DEVICE_ADDON_PRICE
+        error = _slot_purchase_error(uid, lang)
+        if error:
+            return await cb.answer(error, show_alert=True)
+        title = "+1 устройство"
+        rub_price = DEVICE_ADDON_PRICE
+        stars_price = config.STARS_DEVICE_ADDON_PRICE
+        order_type = "slot"
     else:
         plan = PLAN_BY_ID.get(pid)
         if not plan:
             return await cb.answer("Недоступно", show_alert=True)
-        title, price = plan.title, plan.price
+        title = plan.title
+        rub_price = plan.price
+        stars_price = config.STARS_PRICE_BY_PLAN.get(pid, 0)
+        order_type = "plan"
 
-    code = None if pid == DEVICE_ADDON_ID else _pending_promo.pop(uid, None)   # промокод — только для тарифов
+    if currency == "stars":
+        if int(stars_price or 0) <= 0:
+            return await cb.answer("Оплата Stars временно недоступна.", show_alert=True)
+        oid = db.create_order(uid, pid, int(stars_price), via="stars", order_type=order_type,
+                              provider="stars", currency="XTR")
+        code = None if pid == DEVICE_ADDON_ID else _pending_promo.pop(uid, None)
+        if code:
+            _attach_promo(uid, oid, code)
+        payload = _make_stars_payload(order_type, pid, uid, oid, quantity=1 if order_type == "slot" else 0)
+        await cb.answer("Создаём счёт в Stars…" if lang == "ru" else "Creating Stars invoice…")
+        try:
+            await bot.send_invoice(
+                chat_id=uid,
+                title=f"{BRAND}: {title}"[:32],
+                description=(f"{BRAND}: {title} · заказ #{oid}")[:255],
+                payload=payload,
+                provider_token="",
+                currency="XTR",
+                prices=[LabeledPrice(label=title[:32], amount=int(stars_price))],
+            )
+        except Exception as exc:  # noqa: BLE001
+            db.set_order_status(oid, "canceled")
+            log.exception("Stars invoice creation failed for order %s", oid)
+            await service.notify_admins(bot, f"⚠️ Не удалось создать Telegram Stars invoice для заказа #{oid}: {exc}")
+            return await bot.send_message(uid, texts.t(lang, "stars_invoice_error"))
+        log.info("Stars invoice created provider=stars order_type=%s order_id=%s user_id=%s amount=%s XTR",
+                 order_type, oid, uid, stars_price)
+        return
 
+    price = int(rub_price)
+    code = None if pid == DEVICE_ADDON_ID else _pending_promo.pop(uid, None)
     if ROLLY_ENABLED:
-        order = _find_open_order_at_price(uid, pid, price)
-        oid = order["id"] if order else db.create_order(uid, pid, price, via="rollypay")
+        order = _find_open_order_at_price(uid, pid, price, provider="rollypay", via="rollypay", currency="RUB")
+        oid = order["id"] if order else db.create_order(uid, pid, price, via="rollypay", order_type=order_type,
+                                                        provider="rollypay", currency="RUB")
         _attach_promo(uid, oid, code)
         order = db.get_order(oid)
         await cb.answer("…" if lang != "ru" else "Создаём платеж…")
@@ -491,11 +618,100 @@ async def cb_buy(cb: CallbackQuery, bot: Bot):
             db.set_payment_id(oid, pay_id)
         return await edit(cb, screens.pay_url_screen(lang, order), kb.pay_url(lang, oid, resp["pay_url"], price))
 
-    order = _find_open_order_at_price(uid, pid, price)
-    oid = order["id"] if order else db.create_order(uid, pid, price, via="manual")
+    order = _find_open_order_at_price(uid, pid, price, provider="manual", via="manual", currency="RUB")
+    oid = order["id"] if order else db.create_order(uid, pid, price, via="manual", order_type=order_type,
+                                                    provider="manual", currency="RUB")
     _attach_promo(uid, oid, code)
     order = db.get_order(oid)
     await edit(cb, screens.manual_pay_screen(lang, order), kb.manual_pay(lang, oid))
+
+
+@router.pre_checkout_query()
+async def pre_checkout_stars(query: PreCheckoutQuery):
+    """Fast integrity/eligibility check; Telegram requires a response within 10 seconds."""
+    uid = int(query.from_user.id)
+    lang = L(uid)
+    payload = _parse_stars_payload(query.invoice_payload)
+    error = None
+    if not payload or int(payload["user_id"]) != uid:
+        error = "Счёт недействителен. Откройте оплату заново из меню." if lang == "ru" else "Invalid invoice. Start checkout again from the menu."
+    else:
+        order = db.get_order(int(payload["order_id"]))
+        kind = payload["order_type"]
+        code = payload["code"]
+        expected = (config.STARS_DEVICE_ADDON_PRICE if kind == "slot"
+                    else config.STARS_PRICE_BY_PLAN.get(code, 0))
+        valid_order = bool(
+            order and int(order["user_id"]) == uid and str(order["status"]) == "new"
+            and str(order["provider"]) == "stars" and str(order["via"]) == "stars"
+            and str(order["currency"]) == "XTR" and str(order["order_type"]) == kind
+            and str(order["plan_id"]) == code
+        )
+        if not valid_order or int(expected or 0) <= 0:
+            error = "Заказ недействителен или уже обработан. Создайте новый счёт." if lang == "ru" else "This order is invalid or already processed. Create a new invoice."
+        elif (str(query.currency) != "XTR" or int(query.total_amount) != int(order["amount"])
+              or int(order["amount"]) != int(expected)):
+            error = "Сумма счёта не совпадает. Создайте новый счёт." if lang == "ru" else "Invoice amount mismatch. Create a new invoice."
+        elif kind == "slot":
+            error = _slot_purchase_error(uid, lang)
+
+    if error:
+        log.warning("Stars pre_checkout rejected provider=stars user_id=%s payload=%r reason=%s",
+                    uid, query.invoice_payload, error)
+        await query.answer(ok=False, error_message=error)
+        return
+    log.info("Stars pre_checkout accepted provider=stars order_type=%s order_id=%s user_id=%s amount=%s XTR",
+             payload["order_type"], payload["order_id"], uid, query.total_amount)
+    await query.answer(ok=True)
+
+
+@router.message(F.successful_payment)
+async def successful_payment_stars(message: Message, bot: Bot):
+    """Persist Telegram's successful_payment exactly once, then reuse the RollyPay issuance pipeline."""
+    payment = message.successful_payment
+    if payment is None or message.from_user is None:
+        return
+    parsed = _parse_stars_payload(payment.invoice_payload)
+    order_id = int(parsed["order_id"]) if parsed else 0
+    order_type = str(parsed["order_type"]) if parsed else "invalid"
+    result = db.record_stars_payment(
+        charge_id=str(payment.telegram_payment_charge_id or ""),
+        order_id=order_id,
+        user_id=int(message.from_user.id),
+        amount=int(payment.total_amount),
+        order_type=order_type,
+        currency=str(payment.currency or ""),
+    )
+    log.info("Stars successful_payment provider=stars order_type=%s order_id=%s user_id=%s "
+             "amount=%s currency=%s charge_id=%s result=%s",
+             order_type, order_id, message.from_user.id, payment.total_amount, payment.currency,
+             payment.telegram_payment_charge_id, result)
+    lang = L(message.from_user.id)
+    order = db.get_order(order_id) if order_id > 0 else None
+    if result in {"new", "retry"}:
+        service.schedule(service.on_payment_paid(bot, order_id, str(payment.telegram_payment_charge_id or "")))
+        await message.answer(texts.t(lang, "stars_payment_received"))
+        return
+    if result == "duplicate":
+        # A duplicated update may be the only retry trigger after a transient panel failure.
+        if order and str(order["status"]) == "paid":
+            service.schedule(service.on_payment_paid(bot, order_id, str(payment.telegram_payment_charge_id or "")))
+        return
+    if result == "extra":
+        await service.notify_admins(
+            bot, f"⚠️ Повторный Telegram Stars платёж без повторной выдачи: charge "
+                 f"<code>{escape(str(payment.telegram_payment_charge_id or '')[:100])}</code>\n"
+                 + (service.order_brief(order, "duplicate Stars charge") if order else f"order_id={order_id}"),
+        )
+        await message.answer(texts.t(lang, "stars_payment_extra"))
+        return
+    await service.notify_admins(
+        bot, "⚠️ Telegram Stars платёж не сопоставлен с действительным заказом; выдача не выполнялась.\n"
+             f"user_id=<code>{message.from_user.id}</code> · order_id={order_id} · order_type={escape(order_type)} · "
+             f"amount={int(payment.total_amount)} {escape(str(payment.currency or ''))} · "
+             f"charge_id=<code>{escape(str(payment.telegram_payment_charge_id or '')[:100])}</code>",
+    )
+    await message.answer(texts.t(lang, "stars_payment_review"))
 
 
 # ── промокод на карточке тарифа ──
